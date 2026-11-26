@@ -183,6 +183,50 @@ describe('createCctpKit', () => {
 		again.destroy();
 	});
 
+	it('finds the Sui addresses saved for a recovery wallet, and asks once whether recovery is on', async () => {
+		const answers = [501, 400];
+		const fetch = vi.fn(async () => new Response('{}', { status: answers.shift() ?? 400 }));
+		const make = () =>
+			createCctpKit({
+				dAppKit: mockDAppKit('testnet').dAppKit,
+				network: 'testnet',
+				storage: createInMemoryStorage(),
+				iris: { fetch: irisFetch() },
+				wallets: { evm: fakeEvmAdapter(), solana: fakeSolanaAdapter() },
+				deposit: {
+					baseUrl: 'https://claimer.example',
+					recovery: 'optional',
+					fetch: fetch as unknown as typeof globalThis.fetch,
+				},
+			});
+		const kit = make();
+		const owner = '0x548f4B24dFd84D29D54C1028Be1f0801052DfD68';
+		const a = `0x${'ab'.repeat(32)}`;
+		const b = `0x${'cd'.repeat(32)}`;
+		kit.saveRecovery({ from: 'base', recipient: a, owner });
+		kit.saveRecovery({ from: 'base', recipient: b, owner: owner.toLowerCase() });
+		kit.saveRecovery({
+			from: 'base',
+			recipient: `0x${'ef'.repeat(32)}`,
+			owner: '0x5371c5De4965740B41b61F285676b3b036B32a64',
+		});
+		expect(kit.recoveryRecipients({ from: 'base', owner: owner.toLowerCase() }).sort()).toEqual([
+			a,
+			b,
+		]);
+		expect(kit.recoveryRecipients({ from: 'solana', owner })).toEqual([]);
+		expect(kit.recoveryRecipients({ from: 'base', owner: 'nope' })).toEqual([]);
+		// 501: off, and remembered.
+		expect(await kit.recoveryAvailable()).toBe(false);
+		expect(await kit.recoveryAvailable()).toBe(false);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		kit.destroy();
+		// 400 to a bare query: on.
+		const on = make();
+		expect(await on.recoveryAvailable()).toBe(true);
+		on.destroy();
+	});
+
 	it('deposit.only needs a chain with deposit contracts, and says so at setup', () => {
 		const base = {
 			storage: null,

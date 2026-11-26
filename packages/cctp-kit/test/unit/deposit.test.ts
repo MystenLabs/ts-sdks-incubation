@@ -260,3 +260,75 @@ describe('requestDepositProcess', () => {
 		expect(answer.status).toBe('blocked');
 	});
 });
+
+describe('recovery', () => {
+	const OWNER = '0x548f4B24dFd84D29D54C1028Be1f0801052DfD68';
+
+	it('EVM: recover sends a token by transfer(), and the native coin as value', async () => {
+		const { decodeFunctionData, parseAbi } = await import('viem');
+		const { evmRecoverCall } = await import('../../src/deposit/recover.js');
+		const token = evmRecoverCall(base.contract as never, OWNER.toLowerCase(), SUI, {
+			kind: 'token',
+			address: '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+			amount: 150_000n,
+			decimals: 6,
+		});
+		expect(token.address).toBe('0xEAcED2C1480fe703Ba0AD3409Bfbf9676c2DB6a6');
+		const [sui, target, value, data] = token.args;
+		expect([sui, target, value]).toEqual([SUI, '0x036CbD53842c5426634e7929541eC2318f3dCF7e', 0n]);
+		expect(
+			decodeFunctionData({
+				abi: parseAbi(['function transfer(address to, uint256 amount) returns (bool)']),
+				data,
+			}).args,
+		).toEqual([OWNER, 150_000n]);
+		const native = evmRecoverCall(base.contract as never, OWNER, SUI, {
+			kind: 'native',
+			amount: 7n,
+		});
+		expect(native.args).toEqual([SUI, OWNER, 7n, '0x']);
+	});
+
+	it('Solana: recover wraps a checked transfer to the owner, after creating their token account', async () => {
+		const solanaEngine = await import('../../src/engine/solana.js');
+		const spy = vi.spyOn(solanaEngine, 'withSolanaConnection').mockResolvedValue({
+			blockhash: '11111111111111111111111111111111',
+			lastValidBlockHeight: 9,
+		});
+		const { buildSolanaRecoverTransaction } = await import('../../src/deposit/recover.js');
+		const owner = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+		const tx = await buildSolanaRecoverTransaction({
+			chain: solana.chain as never,
+			contract: solana.contract as never,
+			owner,
+			recipient: SUI,
+			asset: {
+				kind: 'token',
+				address: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+				amount: 150_000n,
+				decimals: 6,
+				account: '2kRbMerxwQeqMMBX31su9kBwbeHF97wVFUcak84NFsRu',
+				program: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+			},
+		});
+		expect(tx.instructions.map((i) => i.programId.toBase58())).toEqual([
+			'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+			'F6BTz5STPSc8QhKoRivg4Dp2RYZqB3JMU6cC3Wei4tqN',
+		]);
+		const recover = tx.instructions[1]!;
+		// [1] | sui | TransferChecked(12) amount decimals
+		expect(recover.data[0]).toBe(1);
+		expect(Buffer.from(recover.data.subarray(1, 33)).toString('hex')).toBe(SUI.slice(2));
+		expect(recover.data[33]).toBe(12);
+		expect(recover.data.readBigUInt64LE(34)).toBe(150_000n);
+		expect(recover.data[42]).toBe(6);
+		const keys = recover.keys.map((k) => [k.pubkey.toBase58(), k.isSigner, k.isWritable]);
+		expect(keys[0]).toEqual([owner, true, true]); // the recovery wallet signs
+		expect(keys[1]).toEqual(['7zqKSmxjC1K1nP1tVScWKiGYjj8QHFgUkcBmqB81BisX', false, true]); // deposit
+		expect(keys[2]![0]).toBe('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+		expect(keys[3]).toEqual(['2kRbMerxwQeqMMBX31su9kBwbeHF97wVFUcak84NFsRu', false, true]);
+		expect(tx.feePayer?.toBase58()).toBe(owner);
+		expect(tx.recentBlockhash).toBe('11111111111111111111111111111111'); // from the mock, not devnet
+		spy.mockRestore();
+	});
+});

@@ -38,6 +38,18 @@ export type { DepositAddress } from './deposit/address.js';
 export { DEPOSIT_CONTRACTS, MIN_NET_TO_SUI, minimumDeposit } from './deposit/contracts.js';
 export type { DepositContract } from './deposit/contracts.js';
 export { requestDepositProcess, watchDepositAddress } from './deposit/watcher.js';
+export {
+	buildSolanaRecoverTransaction,
+	DEPOSIT_FACTORY_ABI,
+	evmRecoverCall,
+	requestDepositAssets,
+} from './deposit/recover.js';
+export type {
+	DepositAssetsAnswer,
+	DepositAssetsChain,
+	DepositAssetToken,
+	RecoveryAsset,
+} from './deposit/recover.js';
 export type {
 	DepositPhase,
 	DepositProcessAnswer,
