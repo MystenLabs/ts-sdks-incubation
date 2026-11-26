@@ -298,6 +298,55 @@ export const styles = [
 			font-weight: var(--cctp-kit-font-weight-medium);
 		}
 
+		.recover-intro {
+			margin: 0;
+			font-size: 0.8125rem;
+		}
+
+		.recover-suggestions {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			align-items: center;
+			font-size: 0.8125rem;
+		}
+
+		.recover-assets {
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			padding: 14px;
+			border: 1px solid var(--cctp-kit-border);
+			border-radius: var(--cctp-kit-radius-lg);
+			font-size: 0.8125rem;
+		}
+
+		.recover-assets p {
+			margin: 0;
+		}
+
+		.recover-list {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+
+		.recover-list li {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			gap: 12px;
+		}
+
+		.recover-amount {
+			display: flex;
+			flex-direction: column;
+			font-variant-numeric: tabular-nums;
+		}
+
 		.hint {
 			font-size: 0.75rem;
 		}
@@ -766,7 +815,7 @@ export const styles = [
 			transform: translateX(-40%);
 		}
 
-		.pane-history.inactive {
+		.pane-side.inactive {
 			transform: translateX(40%);
 		}
 
@@ -806,12 +855,12 @@ export const styles = [
 			width: 32px;
 		}
 
-		.pane-history .header {
+		.pane-side .header {
 			justify-content: flex-start;
 			gap: 8px;
 		}
 
-		.pane-history .title {
+		.pane-side .title {
 			flex: 1;
 			text-align: center;
 		}

@@ -146,6 +146,11 @@ export interface CctpKitConfig {
 	ui?: {
 		/** Heading shown at the top of the widget. Defaults to "Bridge USDC"; `false` shows none. */
 		title?: string | false;
+		/**
+		 * The page the widget opens on. `recover` needs recovery addresses on (`deposit.recovery`)
+		 * and a service with recovery mode; until the service has said so, the bridge shows.
+		 */
+		initialView?: 'bridge' | 'history' | 'recover';
 	};
 }
 
