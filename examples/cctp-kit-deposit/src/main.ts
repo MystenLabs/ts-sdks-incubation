@@ -9,14 +9,18 @@
 //   ?recovery=none|optional|required   the recovery address field (default: optional, so the
 //                                      page shows both kinds of address)
 //   ?only                         deposit addresses only, with no wallet tab
+//   ?view=recover                 open on the recover page (needs the claimer's ALCHEMY_API_KEY)
 import { createDAppKit } from '@mysten/dapp-kit-core';
 import '@mysten/dapp-kit-core/web';
 import { createCctpKit } from '@mysten-incubation/cctp-kit';
 import '@mysten-incubation/cctp-kit/web';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
+import { evmWallet, solanaWallet } from './wallets.js';
 
 const claimer = import.meta.env.VITE_CLAIMER_URL || 'http://localhost:8787';
-const recovery = new URLSearchParams(location.search).get('recovery');
+const params = new URLSearchParams(location.search);
+const recovery = params.get('recovery');
+const view = params.get('view');
 
 const dAppKit = createDAppKit({
 	networks: ['testnet'],
@@ -38,7 +42,11 @@ const kit = createCctpKit({
 		defaultOpen: true,
 		only: new URLSearchParams(location.search).has('only'),
 	},
-	ui: { title: 'Deposit USDC to Sui' },
+	wallets: { evm: evmWallet, solana: solanaWallet },
+	ui: {
+		title: 'Deposit USDC to Sui',
+		initialView: view === 'recover' || view === 'history' ? view : 'bridge',
+	},
 });
 
 document.querySelector('mysten-dapp-kit-connect-button')!.instance = dAppKit;

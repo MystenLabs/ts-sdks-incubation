@@ -4,11 +4,13 @@
 import { ScopedRegistryHost } from '@lit-labs/scoped-registry-mixin';
 import { html, LitElement, nothing, svg } from 'lit';
 import { customElement, query, state } from 'lit/decorators.js';
+import { formatUnits } from 'viem';
 import { classMap } from 'lit/directives/class-map.js';
 import { encode as encodeQr } from 'uqr';
 import type { ChainDefinition, ChainKey } from '../chains/types.js';
 import type { CctpKit } from '../core/index.js';
 import type { TransferRecord, TransferStatus } from '../core/types.js';
+import type { DepositAssetsAnswer, RecoveryAsset } from '../deposit/recover.js';
 import type { DepositState } from '../deposit/watcher.js';
 import { netAmountOf } from '../sponsor/client.js';
 import { formatUsdc } from '../utils/amount.js';
@@ -93,7 +95,35 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	private _now = Date.now();
 
 	@state()
-	private _view: 'bridge' | 'history' = 'bridge';
+	private _view: 'bridge' | 'history' | 'recover' = 'bridge';
+
+	/** Whether the service has recovery mode; null until it has said. */
+	@state()
+	private _recoveryOn: boolean | null = null;
+	#recoveryAsked = false;
+
+	@state()
+	private _recoverFrom: ChainKey | null = null;
+
+	/** The Sui address typed on the recover page; empty means a saved or connected one. */
+	@state()
+	private _recoverSui = '';
+
+	@state()
+	private _recoverAssets: { key: string; answer: DepositAssetsAnswer } | null = null;
+
+	@state()
+	private _recoverLoading = false;
+
+	/** The asset being recovered, by row key, while its transaction is out. */
+	@state()
+	private _recoverBusy: string | null = null;
+
+	@state()
+	private _recoverDone: { label: string; tx: string } | null = null;
+
+	@state()
+	private _recoverError: string | null = null;
 
 	@state()
 	private _transferIndex = 0;
@@ -102,9 +132,6 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 
 	@query('.views')
 	private _views?: HTMLElement;
-
-	@query('.back')
-	private _backButton?: HTMLButtonElement;
 
 	@query('[part="history-toggle"]')
 	private _historyToggle?: HTMLButtonElement;
@@ -183,9 +210,25 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	#modeChosen = false;
 
 	override willUpdate() {
+		const kit = this.instance;
+		if (
+			kit &&
+			!this.#recoveryAsked &&
+			(kit.config.deposit?.recovery ?? 'none') !== 'none' &&
+			kit.depositChains().length > 0
+		) {
+			this.#recoveryAsked = true;
+			void kit.recoveryAvailable().then((on) => {
+				this._recoveryOn = on;
+				if (on && kit.config.ui?.initialView === 'recover' && this._view === 'bridge') {
+					this._view = 'recover';
+				}
+			});
+		}
 		// The host may open on the deposit address; after that the mode is the user's.
 		if (!this.#modeChosen && this.instance) {
 			this.#modeChosen = true;
+			if (this.instance.config.ui?.initialView === 'history') this._view = 'history';
 			const deposit = this.instance.config.deposit;
 			if ((deposit?.defaultOpen || deposit?.only) && this.instance.depositChains().length > 0) {
 				this._mode = 'address';
@@ -205,7 +248,8 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		}
 		if (changed.has('_view') && changed.get('_view') !== undefined) {
 			// Move focus with the view so keyboard and screen-reader users land on the new pane.
-			(this._view === 'history' ? this._backButton : this._historyToggle)?.focus();
+			const back = this.shadowRoot?.querySelector<HTMLButtonElement>('.pane:not(.inactive) .back');
+			(this._view === 'bridge' ? this._historyToggle : back)?.focus();
 		}
 	}
 
@@ -251,24 +295,26 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	override render() {
 		const kit = this.instance;
 		if (!kit) return nothing;
-		const history = this._view === 'history';
+		const view = this._view;
+		const pane = (name: typeof view, content: unknown) =>
+			html`<section
+				class=${classMap({
+					pane: true,
+					[`pane-${name}`]: true,
+					'pane-side': name !== 'bridge',
+					inactive: view !== name,
+				})}
+				?inert=${view !== name}
+				aria-hidden=${view !== name}
+			>
+				${content}
+			</section>`;
 		return html`
 			<div class="card" part="card">
 				<div class="views">
-					<section
-						class=${classMap({ pane: true, 'pane-bridge': true, inactive: history })}
-						?inert=${history}
-						aria-hidden=${history}
-					>
-						${this.renderBridgeView(kit)}
-					</section>
-					<section
-						class=${classMap({ pane: true, 'pane-history': true, inactive: !history })}
-						?inert=${!history}
-						aria-hidden=${!history}
-					>
-						${this.renderHistoryView(kit)}
-					</section>
+					${pane('bridge', this.renderBridgeView(kit))}
+					${pane('history', this.renderHistoryView(kit))}
+					${this.showRecover(kit) ? pane('recover', this.renderRecoverView(kit)) : nothing}
 				</div>
 			</div>
 		`;
@@ -325,7 +371,8 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 			${this._formError ? html`<p class="error">${this._formError}</p>` : nothing}
 			${this.renderTransfers(kit)} ${this._importOpen ? this.renderImport(kit) : nothing}
 			<div class="footer-links">
-				${this._importOpen ? nothing : this.renderImportToggle()} ${this.renderHistoryToggle(kit)}
+				${this._importOpen ? nothing : this.renderImportToggle()} ${this.renderRecoverToggle(kit)}
+				${this.renderHistoryToggle(kit)}
 			</div>
 		`;
 	}
@@ -483,7 +530,9 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 					: html`<p class="notice" part="notice">${inputs.problem}</p>`
 			}
 			${this.renderTransfers(kit)}
-			<div class="footer-links">${this.renderHistoryToggle(kit)}</div>
+			<div class="footer-links">
+				${this.renderRecoverToggle(kit)} ${this.renderHistoryToggle(kit)}
+			</div>
 		`;
 	}
 
@@ -1324,6 +1373,283 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 				</internal-button>
 			</div>
 		`;
+	}
+
+	/** The recover page exists when the host has recovery addresses and the service recovery mode. */
+	private showRecover(kit: CctpKit) {
+		return (
+			this._recoveryOn === true &&
+			(kit.config.deposit?.recovery ?? 'none') !== 'none' &&
+			kit.depositChains().length > 0
+		);
+	}
+
+	private renderRecoverToggle(kit: CctpKit) {
+		if (!this.showRecover(kit)) return nothing;
+		return html`<button
+			type="button"
+			class="text-button"
+			part="recover-toggle"
+			@click=${() => (this._view = 'recover')}
+		>
+			Recover funds
+		</button>`;
+	}
+
+	/**
+	 * The recover page: pick the network, connect the recovery wallet, say which Sui address the
+	 * deposit was for, and take back what is there, one asset per transaction the wallet signs.
+	 */
+	private renderRecoverView(kit: CctpKit) {
+		const chains = kit.depositChains();
+		const from = chains.find((c) => c.key === this._recoverFrom) ?? chains[0]!;
+		const account = kit.stores.$wallets.get()[from.ecosystem as 'evm' | 'solana'] ?? null;
+		const saved = account ? kit.recoveryRecipients({ from: from.key, owner: account.address }) : [];
+		const suiWallet = kit.stores.$wallets.get().sui?.address.toLowerCase();
+		const recipient = (this._recoverSui.trim() || saved[0] || suiWallet || '').toLowerCase();
+		let deposit: ReturnType<CctpKit['depositAddress']> | null = null;
+		let problem: string | null = null;
+		if (!account) problem = `Connect the recovery wallet on ${from.name}`;
+		else if (!recipient) problem = 'Enter the Sui address the deposit address was made for';
+		else {
+			try {
+				deposit = kit.depositAddress({ from: from.key, recipient, owner: account.address });
+			} catch (error) {
+				problem = describeError(error);
+			}
+		}
+		const key = deposit ? `${from.key}:${recipient}:${deposit.owner}` : '';
+		if (deposit && this._recoverAssets?.key !== key && !this._recoverLoading) {
+			queueMicrotask(() => this.#loadRecoverAssets(kit, from.key, recipient, deposit!.owner, key));
+		}
+		const answer = this._recoverAssets?.key === key ? this._recoverAssets.answer : null;
+		const suggestions = [...new Set([...saved, ...(suiWallet ? [suiWallet] : [])])].filter(
+			(s) => s !== recipient,
+		);
+
+		return html`
+			<div class="header">
+				<button
+					type="button"
+					class="back"
+					part="back"
+					aria-label="Back to bridge"
+					@click=${() => (this._view = 'bridge')}
+				>
+					${backIcon}
+				</button>
+				<h2 class="title">Recover funds</h2>
+				<span class="header-spacer"></span>
+			</div>
+			<p class="muted recover-intro">
+				Take back what was sent to a deposit address and not bridged. Only its recovery wallet can.
+			</p>
+			<div class="panels">
+				<div class="panel" part="recover-network">
+					<div class="row">
+						<span class="label">Network</span>
+						<internal-chain-select
+							.options=${chains}
+							.value=${from.key}
+							@chain-change=${(e: CustomEvent<{ key: ChainKey }>) => {
+								this._recoverFrom = e.detail.key;
+								this._recoverDone = null;
+								this._recoverError = null;
+							}}
+						></internal-chain-select>
+					</div>
+					<div class="row">
+						<span class="muted">Recovery wallet</span>
+						${this.renderWallet(kit, from, account)}
+					</div>
+				</div>
+				<div class="panel" part="recover-sui">
+					<div class="row"><span class="label">Deposit made for Sui address</span></div>
+					<input
+						class="field"
+						type="text"
+						placeholder=${recipient || '0x… (64 hex)'}
+						.value=${this._recoverSui}
+						@input=${(e: Event) => (this._recoverSui = (e.target as HTMLInputElement).value)}
+					/>
+					${
+						suggestions.length
+							? html`<div class="recover-suggestions">
+									<span class="muted">Saved here:</span>
+									${suggestions.map(
+										(s) =>
+											html`<button
+												type="button"
+												class="text-button"
+												title=${s}
+												@click=${() => (this._recoverSui = s)}
+											>
+												${shorten(s)}
+											</button>`,
+									)}
+								</div>`
+							: nothing
+					}
+				</div>
+			</div>
+			${problem ? html`<p class="notice" part="notice">${problem}</p>` : nothing}
+			${deposit ? this.renderRecoverAssets(kit, from, recipient, deposit.address, answer) : nothing}
+			${
+				this._recoverDone
+					? html`<div class="deposit-success" part="recover-success" role="status">
+							${checkIcon}
+							<div class="deposit-success-body">
+								<strong>${this._recoverDone.label} is back in the recovery wallet</strong>
+								${this.renderTxLink(from, this._recoverDone.tx)}
+							</div>
+						</div>`
+					: nothing
+			}
+			${this._recoverError ? html`<p class="error" role="alert">${this._recoverError}</p>` : nothing}
+		`;
+	}
+
+	async #loadRecoverAssets(
+		kit: CctpKit,
+		from: ChainKey,
+		recipient: string,
+		owner: string | null,
+		key: string,
+	) {
+		if (this._recoverLoading) return;
+		this._recoverLoading = true;
+		try {
+			const answer = await kit.depositAssets({ from, recipient, owner });
+			this._recoverAssets = { key, answer };
+		} finally {
+			this._recoverLoading = false;
+		}
+	}
+
+	private renderRecoverAssets(
+		kit: CctpKit,
+		from: ChainDefinition,
+		recipient: string,
+		address: string,
+		answer: DepositAssetsAnswer | null,
+	) {
+		const head = html`<div class="row">
+			<span class="label">Deposit address</span>
+			<span class="pill" title=${address}>${shorten(address)}</span>
+		</div>`;
+		if (!answer)
+			return html`<div class="recover-assets">
+				${head}
+				<p class="muted">Looking…</p>
+			</div>`;
+		if (answer.status !== 'ok') {
+			return html`<div class="recover-assets">
+				${head}
+				<p class="error">
+					${answer.status === 'recovery_off' ? 'Recovery is not available here.' : answer.reason}
+				</p>
+			</div>`;
+		}
+		const [here, ...elsewhere] = answer.chains;
+		type Row = { id: string; label: string; asset: RecoveryAsset; note?: string };
+		const rows: Row[] = [];
+		if (here && BigInt(here.native.amount) > 0n) {
+			rows.push({
+				id: 'native',
+				label: `${formatUnits(BigInt(here.native.amount), here.native.decimals)} ${here.native.symbol}`,
+				asset: { kind: 'native', amount: BigInt(here.native.amount) },
+			});
+		}
+		for (const t of here?.tokens ?? []) {
+			rows.push({
+				id: t.address,
+				label: `${formatUnits(BigInt(t.amount), t.decimals)} ${t.symbol ?? shorten(t.address)}`,
+				asset: {
+					kind: 'token',
+					address: t.address,
+					amount: BigInt(t.amount),
+					decimals: t.decimals,
+					account: t.account,
+					program: t.program,
+				},
+				note: t.bridgeable ? 'Will be bridged to Sui unless you take it back' : undefined,
+			});
+		}
+		const refresh = () => {
+			this._recoverAssets = null;
+		};
+		return html`<div class="recover-assets" part="recover-assets">
+			${head} ${here?.error ? html`<p class="error">${here.error}</p>` : nothing}
+			${
+				rows.length
+					? html`<ul class="recover-list">
+							${rows.map(
+								(row) =>
+									html`<li>
+										<span class="recover-amount">
+											${row.label}
+											${row.note ? html`<span class="muted hint">${row.note}</span>` : nothing}
+										</span>
+										<internal-button
+											variant="secondary"
+											small
+											?disabled=${this._recoverBusy !== null}
+											@click=${() => this.#recover(kit, from, recipient, row)}
+										>
+											${this._recoverBusy === row.id ? 'Recovering…' : 'Recover'}
+										</internal-button>
+									</li>`,
+							)}
+						</ul>`
+					: html`<p class="muted">Nothing to recover on ${from.name}.</p>`
+			}
+			${
+				elsewhere.length
+					? html`<p class="muted hint">
+							The same address also holds
+							${elsewhere
+								.map(
+									(c) =>
+										`${[
+											...(BigInt(c.native.amount) > 0n
+												? [
+														`${formatUnits(BigInt(c.native.amount), c.native.decimals)} ${c.native.symbol}`,
+													]
+												: []),
+											...c.tokens.map(
+												(t) =>
+													`${formatUnits(BigInt(t.amount), t.decimals)} ${t.symbol ?? 'tokens'}`,
+											),
+										].join(
+											', ',
+										)} on ${c.name}${c.deployed ? '' : ' (no deposit contracts there yet)'}`,
+								)
+								.join('; ')}.
+						</p>`
+					: nothing
+			}
+			<button type="button" class="text-button" @click=${refresh}>Check again</button>
+		</div>`;
+	}
+
+	async #recover(
+		kit: CctpKit,
+		from: ChainDefinition,
+		recipient: string,
+		row: { id: string; label: string; asset: RecoveryAsset },
+	) {
+		this._recoverBusy = row.id;
+		this._recoverError = null;
+		this._recoverDone = null;
+		try {
+			const tx = await kit.recoverDepositAsset({ from: from.key, recipient, asset: row.asset });
+			this._recoverDone = { label: row.label, tx };
+			this._recoverAssets = null; // read again: it should be gone
+		} catch (error) {
+			this._recoverError = describeError(error);
+		} finally {
+			this._recoverBusy = null;
+		}
 	}
 
 	private renderHistoryToggle(kit: CctpKit) {
