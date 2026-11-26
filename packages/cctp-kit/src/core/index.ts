@@ -25,6 +25,7 @@ import {
 	getEvmNativeBalance,
 	getEvmTransactionTime,
 	getEvmUsdcBalance,
+	waitForEvmReceipt,
 } from '../engine/evm.js';
 import type { EvmBurnDetails } from '../engine/evm.js';
 import {
@@ -33,7 +34,9 @@ import {
 	getSolanaNativeBalance,
 	getSolanaTokenAccountOwner,
 	getSolanaTransactionTime,
+	getSolanaConnection,
 	getSolanaUsdcBalance,
+	waitForSolanaConfirmation,
 } from '../engine/solana.js';
 import {
 	getSuiClaimedMessage,
@@ -45,6 +48,12 @@ import { deriveDepositAddress, normalizeRecoveryAddress } from '../deposit/addre
 import type { DepositAddress } from '../deposit/address.js';
 import { depositBalance, findIncomingDeposit } from '../deposit/chain.js';
 import { DEPOSIT_CONTRACTS, minimumDeposit } from '../deposit/contracts.js';
+import {
+	buildSolanaRecoverTransaction,
+	evmRecoverCall,
+	requestDepositAssets,
+} from '../deposit/recover.js';
+import type { DepositAssetsAnswer, RecoveryAsset } from '../deposit/recover.js';
 import { requestDepositProcess, watchDepositAddress } from '../deposit/watcher.js';
 import type { DepositState } from '../deposit/watcher.js';
 import { IrisClient, IrisError } from '../iris/client.js';
@@ -162,6 +171,29 @@ export interface CctpKit {
 	savedRecovery(input: { from: ChainKey; recipient: string }): string | null;
 	/** Save, replace or (with `owner: null`) forget it. Throws on an address that is not valid there. */
 	saveRecovery(input: { from: ChainKey; recipient: string; owner: string | null }): void;
+	/** The Sui addresses this browser saved `owner` as the recovery address for, on `from`'s ecosystem. */
+	recoveryRecipients(input: { from: ChainKey; owner: string }): string[];
+	/**
+	 * Whether the service has recovery mode (it lists what deposit addresses hold, which needs an
+	 * Alchemy key there). Asked once; false without a deposit service.
+	 */
+	recoveryAvailable(): Promise<boolean>;
+	/** What the deposit address for (owner, Sui recipient) holds, on `from` and, for EVM, other chains. */
+	depositAssets(input: {
+		from: ChainKey;
+		recipient: string;
+		owner: string | null;
+	}): Promise<DepositAssetsAnswer>;
+	/**
+	 * Take one asset back from a deposit address to its recovery address, signed by the connected
+	 * wallet on `from`, which must be that recovery address. Resolves with the transaction once the
+	 * chain confirms it.
+	 */
+	recoverDepositAsset(input: {
+		from: ChainKey;
+		recipient: string;
+		asset: RecoveryAsset;
+	}): Promise<string>;
 	/** Whether a transfer is currently being driven (by this kit or another one sharing its storage). */
 	isRunning(id: string): boolean;
 	/** Archive a transfer: hidden from the pending list, kept in storage and history, still driven if in flight. */
@@ -1307,6 +1339,87 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 		}
 	}
 
+	function recoveryRecipients(input: { from: ChainKey; owner: string }): string[] {
+		const { chain } = depositSource(input.from);
+		let owner: string;
+		try {
+			owner = normalizeRecoveryAddress(chain, input.owner);
+		} catch {
+			return [];
+		}
+		return Object.entries(readRecoveries())
+			.filter(([key, value]) => key.endsWith(`:${chain.ecosystem}`) && value === owner)
+			.map(([key]) => key.slice(0, key.indexOf(':')));
+	}
+
+	let recoveryMode: Promise<boolean> | undefined;
+	function recoveryAvailable(): Promise<boolean> {
+		if (!depositBaseUrl) return Promise.resolve(false);
+		const doFetch = config.deposit?.fetch ?? globalThis.fetch.bind(globalThis);
+		// With no query the service answers 501 when recovery is off, and 400 when it is on.
+		recoveryMode ??= doFetch(new URL('/api/deposit/assets', depositBaseUrl), {
+			signal: AbortSignal.timeout(10_000),
+		}).then(
+			(response) => response.status !== 501 && response.status < 500,
+			() => {
+				recoveryMode = undefined; // ask again next time: it may only have been offline
+				return false;
+			},
+		);
+		return recoveryMode;
+	}
+
+	function depositAssets(input: { from: ChainKey; recipient: string; owner: string | null }) {
+		depositSource(input.from);
+		return requestDepositAssets({
+			baseUrl: depositBaseUrl!,
+			fetch: config.deposit?.fetch,
+			chain: input.from,
+			recipient: input.recipient.toLowerCase(),
+			owner: input.owner,
+		});
+	}
+
+	async function recoverDepositAsset(input: {
+		from: ChainKey;
+		recipient: string;
+		asset: RecoveryAsset;
+	}): Promise<string> {
+		const { chain, contract } = depositSource(input.from);
+		const adapters = await wallets();
+		if (chain.ecosystem === 'evm' && contract.ecosystem === 'evm') {
+			const account = adapters.evm.getAccount();
+			if (!account) throw new CctpKitError('Connect the recovery wallet');
+			const walletClient = await adapters.evm.getWalletClient(chain);
+			if (!walletClient.account) throw new CctpKitError('Connect the recovery wallet');
+			const hash = await walletClient.writeContract({
+				account: walletClient.account,
+				chain: chain.viemChain,
+				...evmRecoverCall(contract, walletClient.account.address, input.recipient, input.asset),
+			});
+			return waitForEvmReceipt(chain, hash);
+		}
+		if (chain.ecosystem === 'solana' && contract.ecosystem === 'solana') {
+			const account = adapters.solana.getAccount();
+			if (!account) throw new CctpKitError('Connect the recovery wallet');
+			const transaction = await buildSolanaRecoverTransaction({
+				chain,
+				contract,
+				owner: account.address,
+				recipient: input.recipient,
+				asset: input.asset,
+			});
+			const signature = await adapters.solana.signAndSendTransaction(
+				transaction,
+				getSolanaConnection(chain),
+			);
+			// No expiry block from here: the wallet may sign with a blockhash of its own.
+			await waitForSolanaConfirmation(chain, signature);
+			return signature;
+		}
+		throw new CctpKitError(`Nothing can be recovered on ${chain.name}`);
+	}
+
 	let stopDepositWatch: (() => void) | undefined;
 	function watchDeposit(input: { from: ChainKey; recipient: string; owner?: string | null }) {
 		stopDepositWatch?.();
@@ -1568,6 +1681,10 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 		watchDeposit,
 		savedRecovery,
 		saveRecovery,
+		recoveryRecipients,
+		recoveryAvailable,
+		depositAssets,
+		recoverDepositAsset,
 		isRunning,
 		dismiss,
 		restore,
