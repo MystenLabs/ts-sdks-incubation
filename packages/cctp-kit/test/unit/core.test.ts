@@ -1,6 +1,7 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { Connection, PublicKey } from '@solana/web3.js';
 import { atom } from 'nanostores';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCctpKit } from '../../src/core/index.js';
@@ -282,6 +283,45 @@ describe('createCctpKit', () => {
 		const none = make({ baseUrl: 'https://claimer.example', recovery: 'none' });
 		expect(none.recoverLink({ from: 'base', recipient: sui })).toBeNull();
 		none.destroy();
+	});
+
+	it("clears the source balance when the source's wallet disconnects", async () => {
+		// A token account holding 19 USDC: amount is the u64 at byte 64.
+		const data = Buffer.alloc(165);
+		data.writeBigUInt64LE(19_000_000n, 64);
+		const read = vi
+			.spyOn(Connection.prototype, 'getAccountInfo')
+			.mockResolvedValue({ data, executable: false, lamports: 1, owner: PublicKey.default });
+		let account: { address: string } | null = null;
+		let listener: (a: { address: string } | null) => void = () => undefined;
+		const kit = createCctpKit({
+			dAppKit: mockDAppKit('testnet').dAppKit,
+			network: 'testnet',
+			direction: 'inflow',
+			defaults: { from: 'solana' },
+			storage: null,
+			iris: { fetch: irisFetch() },
+			wallets: {
+				evm: fakeEvmAdapter(),
+				solana: {
+					...fakeSolanaAdapter(),
+					getAccount: () => account,
+					subscribe: (l: typeof listener) => {
+						listener = l;
+						return () => undefined;
+					},
+				},
+			},
+		});
+		await kit.wallets();
+		account = { address: new PublicKey(new Uint8Array(32).fill(7)).toBase58() };
+		listener(account);
+		await vi.waitFor(() => expect(kit.stores.$balance.get().source).toBe(19_000_000n));
+		account = null;
+		listener(null);
+		await vi.waitFor(() => expect(kit.stores.$balance.get().source).toBeNull());
+		read.mockRestore();
+		kit.destroy();
 	});
 
 	it('deposit.only needs a chain with deposit contracts, and says so at setup', () => {

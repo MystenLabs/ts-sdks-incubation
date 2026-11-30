@@ -488,6 +488,8 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 				void refreshBalance();
 			} else if (!account && previous) {
 				emit({ type: 'wallet:disconnected', ecosystem });
+				// Clears the balance when this was the source's wallet, so none shows without one.
+				void refreshBalance();
 			}
 		};
 		apply(adapter.getAccount());
