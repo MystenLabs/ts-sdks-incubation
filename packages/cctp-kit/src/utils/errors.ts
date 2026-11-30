@@ -129,6 +129,11 @@ export function describeError(error: unknown, context: { chain?: ChainDefinition
 	if (TOO_LARGE.test(said)) {
 		return `The wallet made the transaction too large for ${context.chain?.name ?? 'Solana'} by adding to it while signing, so it did not go through. Try again with another wallet.`;
 	}
+	// EIP-1193 4100: the wallet has not given this site the account it was asked to use. The
+	// site and the wallet disagree on what is connected, often after a session was restored.
+	if (links.some((link) => link.name === 'UnauthorizedProviderError' || link.code === 4100)) {
+		return 'Your wallet has not allowed this site to use this account. Disconnect, connect the wallet again with this account, then try again.';
+	}
 	const refusal = links.find(
 		(link) => link.name === 'UserRejectedRequestError' || link.code === 4001,
 	);
