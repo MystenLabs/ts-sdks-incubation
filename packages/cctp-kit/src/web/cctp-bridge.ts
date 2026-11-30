@@ -727,23 +727,25 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		return html`<div class="row" part="recovery">
 				<span class="muted">Recovery address${recovery === 'optional' ? ' (optional)' : ''}</span>
 				${
-					sourceAccount && sourceAccount.address !== saved
-						? html`<button
-								type="button"
-								class="text-button"
-								@click=${() => save(sourceAccount.address)}
-							>
-								Use connected wallet
-							</button>`
-						: canConnect && !sourceAccount
-							? html`<internal-button
+					// Always through the picker, so the address is a wallet the user chose here and
+					// not whichever one happened to be connected already.
+					!canConnect
+						? nothing
+						: sourceAccount
+							? html`<button
+									type="button"
+									class="text-button"
+									@click=${() => this.pickRecoveryWallet(kit, from, save)}
+								>
+									Use a wallet
+								</button>`
+							: html`<internal-button
 									variant="secondary"
 									small
-									@click=${() => this.connect(kit, from)}
+									@click=${() => this.pickRecoveryWallet(kit, from, save)}
 								>
 									Connect wallet
 								</internal-button>`
-							: nothing
 				}
 			</div>
 			<div class="recovery-input">
@@ -2050,6 +2052,28 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		} finally {
 			this._busy = false;
 		}
+	}
+
+	/** Open the source chain's wallet picker, then save the wallet connected when it closes. */
+	private async pickRecoveryWallet(
+		kit: CctpKit,
+		from: ChainDefinition,
+		save: (value: string | null) => void,
+	) {
+		const ecosystem = from.ecosystem as 'evm' | 'solana';
+		const chosen = this._depositFrom;
+		this._recoveryError = null;
+		try {
+			await kit.connect(ecosystem);
+		} catch (error) {
+			this._recoveryError = describeError(error);
+			return;
+		}
+		// Another chain was chosen while the picker was open. (The save is for the Sui address the
+		// form was for, so a recipient changed meanwhile is not a problem.)
+		if (this._depositFrom !== chosen) return;
+		const account = kit.stores.$wallets.get()[ecosystem];
+		if (account) save(account.address);
 	}
 
 	private async connect(kit: CctpKit, chain: ChainDefinition) {

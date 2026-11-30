@@ -18,7 +18,10 @@ export interface EvmWalletAdapter {
 	readonly ecosystem: 'evm';
 	getAccount(): WalletAccount | null;
 	subscribe(listener: (account: WalletAccount | null) => void): () => void;
-	/** Open the wallet picker (or whatever the host uses to connect). */
+	/**
+	 * Open the wallet picker (or whatever the host uses to connect). Resolve once it closes when
+	 * the layer can tell: the widget then uses the wallet picked there, for a recovery address.
+	 */
 	connect(): Promise<void>;
 	disconnect(): Promise<void>;
 	/**
@@ -32,6 +35,7 @@ export interface SolanaWalletAdapter {
 	readonly ecosystem: 'solana';
 	getAccount(): WalletAccount | null;
 	subscribe(listener: (account: WalletAccount | null) => void): () => void;
+	/** As for EVM: open the picker, and resolve once it closes when the layer can tell. */
 	connect(): Promise<void>;
 	disconnect(): Promise<void>;
 	/**
