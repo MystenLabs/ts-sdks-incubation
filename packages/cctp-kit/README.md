@@ -158,6 +158,10 @@ With `deposit` set, the widget gets a second tab, "Send to an address". The user
 chain and a Sui recipient, and gets an address (with a QR code) on that chain. USDC sent there from
 any wallet or exchange arrives on Sui. Nothing has to be connected on the source chain.
 
+The recipient is the connected Sui wallet. With none connected, the receive panel offers "Connect
+wallet", which opens dapp-kit's wallet window (`mysten-dapp-kit-connect-modal`, added to the page
+for the moment it is open), and "Enter an address instead" for a typed one.
+
 - **The widget derives the address itself** from the Sui recipient and, if there is one, a recovery
   address, the same way the contracts do (`deriveDepositAddress`). It asks no one, so a compromised
   service cannot hand out an address of its own.
