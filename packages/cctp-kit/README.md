@@ -183,7 +183,7 @@ starts on this one.
 | `recovery`       | What the user sees                                                                                          |
 | ---------------- | ----------------------------------------------------------------------------------------------------------- |
 | `none` (default) | A Sui-only address. Nobody can take back what is sent there, so anything that cannot be bridged stays there |
-| `optional`       | A field for a recovery address on the source chain, pasted or taken from a connected wallet                 |
+| `optional`       | A field for a recovery address on the source chain, pasted or picked in the wallet picker                   |
 | `required`       | The same field, and no address until it is filled in                                                        |
 
 An optional recovery address stays closed behind a "Recovery address (optional)" link. Once the user

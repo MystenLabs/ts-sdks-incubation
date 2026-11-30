@@ -121,10 +121,24 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 		},
 	});
 
+	/**
+	 * Open the wallet list and resolve once it closes, so a caller can use whichever wallet the
+	 * user picked (the same one included) rather than the one that was connected before.
+	 */
+	const openPicker = async (namespace: 'eip155' | 'solana') => {
+		await appKit.open({ view: 'Connect', namespace });
+		if (!appKit.getState().open) return;
+		await new Promise<void>((resolve) => {
+			const stop = appKit.subscribeState((state) => {
+				if (state.open) return;
+				stop();
+				resolve();
+			});
+		});
+	};
+
 	const evm = createEvmWalletFromWagmiConfig(wagmiAdapter.wagmiConfig, {
-		openConnect: async () => {
-			await appKit.open({ view: 'Connect', namespace: 'eip155' });
-		},
+		openConnect: () => openPicker('eip155'),
 	});
 	// AppKit owns disconnects for the shared session.
 	evm.disconnect = () => appKit.disconnect('eip155');
@@ -144,9 +158,7 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 		subscribe(listener) {
 			return appKit.subscribeAccount(() => listener(solanaAccount()), 'solana');
 		},
-		async connect() {
-			await appKit.open({ view: 'Connect', namespace: 'solana' });
-		},
+		connect: () => openPicker('solana'),
 		async disconnect() {
 			await appKit.disconnect('solana');
 		},
