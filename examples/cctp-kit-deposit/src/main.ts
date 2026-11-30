@@ -32,6 +32,22 @@ const view = params.get('view');
 const recoveryMode = recovery === 'none' || recovery === 'required' ? recovery : 'optional';
 const recoveryAddress = recovery && recovery !== recoveryMode ? recovery : undefined;
 
+// Demo only. Circle's sandbox will not quote fees for any route to Sui (it answers "Invalid
+// source/destination domain id"), so the widget offers only Standard on testnet. It does attest
+// Fast burns to Sui there. For Base Sepolia (domain 6) to Sui (domain 8), answer with the tiers
+// Circle's mainnet API quotes for Base to Sui: Fast at 1.3 bps, Standard free. Every other
+// request still goes to Circle.
+const SANDBOX_BASE_TO_SUI_FEES = 'https://iris-api-sandbox.circle.com/v2/burn/USDC/fees/6/8';
+const irisFetch: typeof fetch = (input, init) =>
+	String(input) === SANDBOX_BASE_TO_SUI_FEES
+		? Promise.resolve(
+				Response.json([
+					{ finalityThreshold: 1000, minimumFee: 1.3 },
+					{ finalityThreshold: 2000, minimumFee: 0 },
+				]),
+			)
+		: fetch(input, init);
+
 const dAppKit = createDAppKit({
 	networks: ['testnet'],
 	defaultNetwork: 'testnet',
@@ -46,6 +62,7 @@ const kit = createCctpKit({
 	direction: 'inflow',
 	chains: { from: { allow: ['base', 'solana'] } },
 	sponsor: { baseUrl: claimer },
+	iris: { fetch: irisFetch },
 	deposit: {
 		baseUrl: claimer,
 		recovery: recoveryMode,
