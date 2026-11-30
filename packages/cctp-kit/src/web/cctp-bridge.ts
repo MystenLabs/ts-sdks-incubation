@@ -965,15 +965,21 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 			? html` in ${this.renderTxLink(from, state.incoming.txHash)}`
 			: nothing;
 		const balance = state.balance !== null ? formatUsdc(state.balance) : '';
+		// One span: the status line is a flex row, which would break the sentence at the link.
 		switch (state.phase) {
 			case 'belowMinimum':
-				return html`Received ${balance} USDC${incoming}. That is below the minimum of
-				${formatUsdc(roundUpToCent(state.minimum))} USDC: send more and it adds up.`;
+				return html`<span
+					>Received ${balance} USDC${incoming}. That is below the minimum of
+					${formatUsdc(roundUpToCent(state.minimum))} USDC: send more and it adds up.</span
+				>`;
 			case 'unavailable':
-				return html`Received ${balance} USDC${incoming}. The service cannot send it on right now
-				(${state.error ?? 'unavailable'}). It will try again shortly.`;
+				return html`<span
+					>Received ${balance} USDC${incoming}. The service cannot send it on right now:
+					${depositProblem(from, state.error)}. It will try again shortly.</span
+				>`;
 			default:
-				return html`<span class="pulse" aria-hidden="true"></span> Waiting for USDC on ${from.name}…`;
+				return html`<span class="pulse" aria-hidden="true"></span>
+					<span>Waiting for USDC on ${from.name}…</span>`;
 		}
 	}
 
@@ -2187,6 +2193,21 @@ const checkIcon = html`<svg class="check" viewBox="0 0 24 24" fill="none" aria-h
 	<circle class="check-ring" cx="12" cy="12" r="11"></circle>
 	<path class="check-tick" d="M7 12.5l3.2 3.2L17 9"></path>
 </svg>`;
+
+/** Why the service could not process a deposit, in words: its reasons are codes. */
+function depositProblem(from: ChainDefinition, reason: string | undefined): string {
+	switch (reason) {
+		case 'low_gas':
+			return `its ${from.name} wallet is low on gas`;
+		case 'gas_too_high':
+			return `gas on ${from.name} costs too much`;
+		case undefined:
+			return 'it is unavailable';
+		default:
+			// Other codes say nothing to a user; messages (a network failure, say) do.
+			return /^[a-z_]+$/.test(reason) ? 'it is unavailable' : reason.replace(/\.$/, '');
+	}
+}
 
 const externalIcon = html`<svg class="external" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 	<path
