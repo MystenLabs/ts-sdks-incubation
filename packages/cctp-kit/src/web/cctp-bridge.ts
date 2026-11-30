@@ -186,6 +186,9 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	@state()
 	private _copied = false;
 
+	@state()
+	private _suiConnectError: string | null = null;
+
 	/** What the deposit watcher was started for, so it restarts only when that changes. */
 	#depositKey = '';
 	#stopDeposit: (() => void) | undefined;
@@ -523,6 +526,32 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		</div>`;
 	}
 
+	private renderConnectSui(kit: CctpKit) {
+		return html`<internal-button variant="secondary" small @click=${() => this.#connectSui(kit)}>
+			Connect wallet
+		</internal-button>`;
+	}
+
+	/**
+	 * Open dapp-kit's own wallet window for the Sui wallet. It goes on the page, not in this
+	 * element: this element's scoped registry would not upgrade dapp-kit's elements. The kit
+	 * shares the host's dapp-kit (a peer dependency), so the import defines nothing twice.
+	 */
+	async #connectSui(kit: CctpKit) {
+		this._depositRecipient = '';
+		this._suiConnectError = null;
+		try {
+			await import('@mysten/dapp-kit-core/web');
+			const modal = document.createElement('mysten-dapp-kit-connect-modal');
+			modal.instance = kit.config.dAppKit as typeof modal.instance;
+			modal.addEventListener('closed', () => modal.remove(), { once: true });
+			document.body.append(modal);
+			await modal.show();
+		} catch (error) {
+			this._suiConnectError = describeError(error);
+		}
+	}
+
 	private renderDepositView(kit: CctpKit) {
 		const title = kit.config.ui?.title ?? 'Bridge USDC';
 		const inputs = this.depositInputsFor(kit);
@@ -563,32 +592,42 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 					</div>
 					<div class="row">
 						${
-							this._depositRecipient || !sui
-								? html`<span class="muted">Sui address to receive on</span>`
+							// The connected Sui wallet by default; a typed address only once asked for.
+							this._depositRecipient
+								? html`<span class="muted">Sui address to receive on</span> ${
+											sui
+												? html`<button
+														type="button"
+														class="text-button"
+														@click=${() => (this._depositRecipient = '')}
+													>
+														Use connected wallet
+													</button>`
+												: this.renderConnectSui(kit)
+										}`
 								: html`<button
-										type="button"
-										class="text-button"
-										@click=${() => (this._depositRecipient = ' ')}
-									>
-										Send to a different address
-									</button>`
-						}
-						${
-							sui
-								? this._depositRecipient
-									? html`<button
 											type="button"
 											class="text-button"
-											@click=${() => (this._depositRecipient = '')}
+											@click=${() => (this._depositRecipient = ' ')}
 										>
-											Use connected wallet
-										</button>`
-									: html`<span class="pill" title=${sui.address}>${shorten(sui.address)}</span>`
-								: nothing
+											${sui ? 'Send to a different address' : 'Enter an address instead'}
+										</button>
+										${
+											sui
+												? html`<span class="pill" title=${sui.address}
+														>${shorten(sui.address)}</span
+													>`
+												: this.renderConnectSui(kit)
+										}`
 						}
 					</div>
 					${
-						this._depositRecipient || !sui
+						this._suiConnectError
+							? html`<span class="error hint">${this._suiConnectError}</span>`
+							: nothing
+					}
+					${
+						this._depositRecipient
 							? html`<input
 									class="field"
 									type="text"
