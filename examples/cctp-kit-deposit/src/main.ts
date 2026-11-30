@@ -14,13 +14,15 @@
 //                                      starts with them
 //   VITE_RECOVER_URL   where "Recover funds" links when the claimer has no recovery mode
 //                      (default: the Sui bridge app)
+//   VITE_REOWN_PROJECT_ID   optional: adds WalletConnect (QR) to the wallet picker; browser
+//                           extension wallets work without one
 import { createDAppKit } from '@mysten/dapp-kit-core';
 import '@mysten/dapp-kit-core/web';
 import { createCctpKit } from '@mysten-incubation/cctp-kit';
 import type { ChainKey } from '@mysten-incubation/cctp-kit';
 import '@mysten-incubation/cctp-kit/web';
+import { appKitWallets } from '@mysten-incubation/cctp-kit/appkit';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
-import { evmWallet, solanaWallet } from './wallets.js';
 
 const claimer = import.meta.env.VITE_CLAIMER_URL || 'http://localhost:8787';
 const params = new URLSearchParams(location.search);
@@ -51,7 +53,8 @@ const kit = createCctpKit({
 		only: params.has('only'),
 		recoverUrl: import.meta.env.VITE_RECOVER_URL || undefined,
 	},
-	wallets: { evm: evmWallet, solana: solanaWallet },
+	// The recovery wallet, and the wallet tab's source wallet: Connect opens AppKit's picker.
+	wallets: { layer: appKitWallets({ projectId: import.meta.env.VITE_REOWN_PROJECT_ID }) },
 	ui: {
 		title: 'Deposit USDC to Sui',
 		initialView: view === 'recover' || view === 'history' ? view : 'bridge',

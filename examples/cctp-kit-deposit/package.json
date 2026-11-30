@@ -12,7 +12,11 @@
 		"@mysten-incubation/cctp-kit": "workspace:*",
 		"@mysten/dapp-kit-core": "catalog:",
 		"@mysten/sui": "catalog:",
-		"@wagmi/core": "^3.6.0"
+		"@reown/appkit": "^1.8.24",
+		"@reown/appkit-adapter-solana": "^1.8.24",
+		"@reown/appkit-adapter-wagmi": "^1.8.24",
+		"@wagmi/core": "^3.6.0",
+		"viem": "^2.55.0"
 	},
 	"devDependencies": {
 		"typescript": "catalog:",
