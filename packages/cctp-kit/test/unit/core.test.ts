@@ -227,6 +227,63 @@ describe('createCctpKit', () => {
 		on.destroy();
 	});
 
+	it('links to a page with recovery mode, with the deposit in the query', () => {
+		const make = (deposit: Parameters<typeof createCctpKit>[0]['deposit']) =>
+			createCctpKit({
+				dAppKit: mockDAppKit('testnet').dAppKit,
+				network: 'testnet',
+				storage: createInMemoryStorage(),
+				iris: { fetch: irisFetch() },
+				wallets: { evm: fakeEvmAdapter(), solana: fakeSolanaAdapter() },
+				deposit,
+			});
+		const sui = `0x${'ab'.repeat(32)}`;
+		const kit = make({ baseUrl: 'https://claimer.example', recovery: 'optional' });
+		const bare = new URL(
+			kit.recoverLink({ from: 'base', recipient: sui.toUpperCase().replace('0X', '0x') })!,
+		);
+		expect(bare.origin + bare.pathname).toBe('https://bridge.sui.io/usdc/recover');
+		expect(Object.fromEntries(bare.searchParams)).toEqual({
+			network: 'testnet',
+			chain: 'base',
+			recipient: sui,
+		});
+		// The saved recovery address goes along, so the page knows which wallet to connect.
+		kit.saveRecovery({
+			from: 'base',
+			recipient: sui,
+			owner: '0x548f4b24dfd84d29d54c1028be1f0801052dfd68',
+		});
+		expect(
+			new URL(kit.recoverLink({ from: 'base', recipient: sui })!).searchParams.get('recovery'),
+		).toBe('0x548f4B24dFd84D29D54C1028Be1f0801052DfD68');
+		// No recipient yet: the chain alone.
+		expect(
+			new URL(kit.recoverLink({ from: 'solana', recipient: '' })!).searchParams.has('recipient'),
+		).toBe(false);
+		kit.destroy();
+		// A host's own page; or no link at all, when turned off or with Sui-only addresses.
+		const own = make({
+			baseUrl: 'https://claimer.example',
+			recovery: 'required',
+			recoverUrl: 'https://app.example/recover?ref=widget',
+		});
+		const link = new URL(own.recoverLink({ from: 'base', recipient: sui })!);
+		expect(link.pathname).toBe('/recover');
+		expect(link.searchParams.get('ref')).toBe('widget');
+		own.destroy();
+		const off = make({
+			baseUrl: 'https://claimer.example',
+			recovery: 'optional',
+			recoverUrl: false,
+		});
+		expect(off.recoverLink({ from: 'base', recipient: sui })).toBeNull();
+		off.destroy();
+		const none = make({ baseUrl: 'https://claimer.example', recovery: 'none' });
+		expect(none.recoverLink({ from: 'base', recipient: sui })).toBeNull();
+		none.destroy();
+	});
+
 	it('deposit.only needs a chain with deposit contracts, and says so at setup', () => {
 		const base = {
 			storage: null,

@@ -10,9 +10,14 @@
 //                                      page shows both kinds of address)
 //   ?only                         deposit addresses only, with no wallet tab
 //   ?view=recover                 open on the recover page (needs the claimer's ALCHEMY_API_KEY)
+//   &chain=&recipient=&recovery=0x...  what a "Recover funds" link carries: the recover page
+//                                      starts with them
+//   VITE_RECOVER_URL   where "Recover funds" links when the claimer has no recovery mode
+//                      (default: the Sui bridge app)
 import { createDAppKit } from '@mysten/dapp-kit-core';
 import '@mysten/dapp-kit-core/web';
 import { createCctpKit } from '@mysten-incubation/cctp-kit';
+import type { ChainKey } from '@mysten-incubation/cctp-kit';
 import '@mysten-incubation/cctp-kit/web';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { evmWallet, solanaWallet } from './wallets.js';
@@ -21,6 +26,9 @@ const claimer = import.meta.env.VITE_CLAIMER_URL || 'http://localhost:8787';
 const params = new URLSearchParams(location.search);
 const recovery = params.get('recovery');
 const view = params.get('view');
+// `recovery` is the field's mode here, or, on a link to the recover page, the recovery address.
+const recoveryMode = recovery === 'none' || recovery === 'required' ? recovery : 'optional';
+const recoveryAddress = recovery && recovery !== recoveryMode ? recovery : undefined;
 
 const dAppKit = createDAppKit({
 	networks: ['testnet'],
@@ -38,14 +46,21 @@ const kit = createCctpKit({
 	sponsor: { baseUrl: claimer },
 	deposit: {
 		baseUrl: claimer,
-		recovery: recovery === 'none' || recovery === 'required' ? recovery : 'optional',
+		recovery: recoveryMode,
 		defaultOpen: true,
-		only: new URLSearchParams(location.search).has('only'),
+		only: params.has('only'),
+		recoverUrl: import.meta.env.VITE_RECOVER_URL || undefined,
 	},
 	wallets: { evm: evmWallet, solana: solanaWallet },
 	ui: {
 		title: 'Deposit USDC to Sui',
 		initialView: view === 'recover' || view === 'history' ? view : 'bridge',
+		recover: {
+			// A chain the widget has no deposit address on falls back to its first one.
+			chain: (params.get('chain') ?? undefined) as ChainKey | undefined,
+			recipient: params.get('recipient') ?? undefined,
+			recovery: recoveryAddress,
+		},
 	},
 });
 

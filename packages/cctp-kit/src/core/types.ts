@@ -81,6 +81,14 @@ export interface CctpKitDepositConfig {
 	 * network and chain filter, rather than show an empty widget. Defaults to false.
 	 */
 	only?: boolean;
+	/**
+	 * Where to send users to recover funds when the service has no recovery mode (no Alchemy key
+	 * there): a "Recover funds" link opens this page with the deposit's context in the query
+	 * (`network`, `chain`, `recipient`, and `recovery` when one is saved). Defaults to the Sui
+	 * bridge app, `https://bridge.sui.io/usdc/recover`; `false` shows no link. Unused when the
+	 * service has recovery mode: the widget's own Recover page shows instead.
+	 */
+	recoverUrl?: string | false;
 	fetch?: typeof fetch;
 }
 
@@ -151,6 +159,12 @@ export interface CctpKitConfig {
 		 * and a service with recovery mode; until the service has said so, the bridge shows.
 		 */
 		initialView?: 'bridge' | 'history' | 'recover';
+		/**
+		 * What the Recover page starts with: the source chain, the Sui address the deposit address
+		 * was made for, and the recovery address to connect. A page that a `deposit.recoverUrl`
+		 * link opens passes its query here.
+		 */
+		recover?: { chain?: ChainKey; recipient?: string; recovery?: string };
 	};
 }
 
