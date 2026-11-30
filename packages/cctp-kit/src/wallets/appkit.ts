@@ -152,6 +152,27 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 		}
 	};
 
+	// AppKit tells a Solana wallet which cluster a transaction is for from its own active network,
+	// which starts on mainnet. A wallet told mainnet simulates a devnet transaction there, where
+	// it fails. So before each signature, move AppKit to the cluster of the connection the kit
+	// sends through: AppKit's network ids are the start of each cluster's genesis hash.
+	const genesisByEndpoint = new Map<string, Promise<string>>();
+	const useClusterOf = async (connection: Connection) => {
+		const endpoint = connection.rpcEndpoint;
+		let genesis = genesisByEndpoint.get(endpoint);
+		if (!genesis) {
+			genesis = connection.getGenesisHash();
+			genesisByEndpoint.set(endpoint, genesis);
+			genesis.catch(() => genesisByEndpoint.delete(endpoint));
+		}
+		const hash = await genesis;
+		const target = solanaNetworks.find((network) => hash.startsWith(String(network.id)));
+		if (!target) return;
+		if (appKit.getCaipNetwork('solana')?.id !== target.id) {
+			await appKit.switchNetwork(target);
+		}
+	};
+
 	const solana: SolanaWalletAdapter = {
 		ecosystem: 'solana',
 		getAccount: solanaAccount,
@@ -167,6 +188,7 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 			connection: Connection,
 			signers?: Signer[],
 		) {
+			await useClusterOf(connection);
 			const provider = appKit.getProvider<SolanaProviderLike>('solana');
 			if (!provider) throw new Error('No Solana wallet is connected');
 			return signAndSendSolanaTransaction(provider, transaction, connection, signers);
