@@ -298,6 +298,87 @@ export const styles = [
 			font-weight: var(--cctp-kit-font-weight-medium);
 		}
 
+		.tip {
+			display: inline-flex;
+			border-radius: 4px;
+		}
+
+		.tip[tabindex] {
+			cursor: help;
+		}
+
+		.tip[tabindex]:focus-visible {
+			outline: 2px solid var(--cctp-kit-ring);
+			outline-offset: 2px;
+		}
+
+		/* A popover in the top layer: placed by script, next to its trigger, inside the viewport. */
+		.tip-bubble {
+			position: fixed;
+			inset: auto;
+			margin: 0;
+			box-sizing: border-box;
+			max-width: min(264px, calc(100vw - 16px));
+			padding: 8px 10px;
+			border: 1px solid var(--cctp-kit-border);
+			border-radius: var(--cctp-kit-radius-sm);
+			background: var(--cctp-kit-popover);
+			color: var(--cctp-kit-popover-foreground);
+			font-family: var(--cctp-kit-font-sans);
+			font-size: 0.75rem;
+			font-weight: 400;
+			line-height: 1.45;
+			text-align: left;
+			text-transform: none;
+			box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+			pointer-events: none;
+		}
+
+		/* Hidden where the Popover API is missing, rather than shown inline for good. */
+		.tip-bubble {
+			display: none;
+		}
+
+		.tip-bubble:popover-open {
+			display: block;
+		}
+
+		.recover-link {
+			display: inline-flex;
+			align-items: center;
+			gap: 3px;
+		}
+
+		.recover-link .external {
+			width: 12px;
+			height: 12px;
+		}
+
+		.sui-balance {
+			display: inline-flex;
+			align-items: baseline;
+			gap: 6px;
+			font-size: 0.8125rem;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.balance-gain {
+			animation: balance-gain 0.4s ease-out;
+		}
+
+		@keyframes balance-gain {
+			from {
+				opacity: 0;
+				transform: translateY(3px);
+			}
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.balance-gain {
+				animation: none;
+			}
+		}
+
 		.recover-intro {
 			margin: 0;
 			font-size: 0.8125rem;

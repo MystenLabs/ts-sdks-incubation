@@ -178,6 +178,14 @@ export interface CctpKit {
 	 * Alchemy key there). Asked once; false without a deposit service.
 	 */
 	recoveryAvailable(): Promise<boolean>;
+	/**
+	 * The page that recovers from this deposit address elsewhere (`deposit.recoverUrl`), with its
+	 * context in the query, or null when recovery addresses are off or the link is turned off.
+	 * For a service without recovery mode.
+	 */
+	recoverLink(input: { from: ChainKey; recipient: string }): string | null;
+	/** What a Sui address holds in USDC, in base units. */
+	suiUsdcBalance(address: string): Promise<bigint>;
 	/** What the deposit address for (owner, Sui recipient) holds, on `from` and, for EVM, other chains. */
 	depositAssets(input: {
 		from: ChainKey;
@@ -1369,6 +1377,26 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 		return recoveryMode;
 	}
 
+	function recoverLink(input: { from: ChainKey; recipient: string }): string | null {
+		const deposit = config.deposit;
+		if ((deposit?.recovery ?? 'none') === 'none' || deposit?.recoverUrl === false) return null;
+		const { chain } = depositSource(input.from);
+		const url = new URL(deposit?.recoverUrl ?? DEFAULT_RECOVER_URL, globalThis.location?.href);
+		url.searchParams.set('network', network);
+		url.searchParams.set('chain', chain.key);
+		const recipient = input.recipient.trim().toLowerCase();
+		if (recipient) {
+			url.searchParams.set('recipient', recipient);
+			const owner = savedRecovery({ from: chain.key, recipient });
+			if (owner) url.searchParams.set('recovery', owner);
+		}
+		return url.toString();
+	}
+
+	function suiUsdcBalance(address: string): Promise<bigint> {
+		return getSuiUsdcBalance(dAppKit.getClient(suiChain.suiNetwork), suiChain, address);
+	}
+
 	function depositAssets(input: { from: ChainKey; recipient: string; owner: string | null }) {
 		depositSource(input.from);
 		return requestDepositAssets({
@@ -1683,6 +1711,8 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 		saveRecovery,
 		recoveryRecipients,
 		recoveryAvailable,
+		recoverLink,
+		suiUsdcBalance,
 		depositAssets,
 		recoverDepositAsset,
 		isRunning,
@@ -1695,6 +1725,9 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 }
 
 /** Source chains with deposit contracts that can reach Sui on these routes; none without a service. */
+/** The Sui bridge app's recover page, which always has recovery mode. */
+const DEFAULT_RECOVER_URL = 'https://bridge.sui.io/usdc/recover';
+
 function depositChainsFor(
 	network: Network,
 	routes: ResolvedRoutes,

@@ -72,7 +72,7 @@ Every hook accepts an optional `{ kit }` to bypass context, mirroring dapp-kit's
 | `sui.executeTransaction` | Signs and executes the kit's Sui burns and claims in place of dapp-kit's wallet. See [Executing Sui transactions yourself](#executing-sui-transactions-yourself).                                   |
 | `claim`                  | `'auto'` (default) claims as soon as Circle attests; `'manual'` stops at `readyToMint` until `kit.claim(id)`.                                                                                       |
 | `sponsor`                | `{ baseUrl, fetch? }`: a service that claims transfers into Sui and pays the gas. Off unless `baseUrl` is set, and with `claim: 'manual'`. See [Sponsored claims on Sui](#sponsored-claims-on-sui). |
-| `deposit`                | `{ baseUrl?, recovery?, defaultOpen?, only?, fetch? }`: deposit addresses. Off unless `baseUrl` (or `sponsor.baseUrl`) is set. See [Deposit addresses](#deposit-addresses).                         |
+| `deposit`                | `{ baseUrl?, recovery?, defaultOpen?, only?, recoverUrl?, fetch? }`: deposit addresses. Off unless `baseUrl` (or `sponsor.baseUrl`) is set. See [Deposit addresses](#deposit-addresses).            |
 | `recipient.editable`     | `false` removes the user's choice of recipient. See [Form behaviour](#form-behaviour).                                                                                                              |
 | `storage` / `storageKey` | Where in-flight transfers are persisted (`localStorage` by default).                                                                                                                                |
 | `onEvent`                | Transfer and wallet lifecycle events.                                                                                                                                                               |
@@ -189,9 +189,24 @@ it, or remove it to go back to a Sui-only address. The deposit address only ever
 Hosts can read and write it with `kit.savedRecovery()` and `kit.saveRecovery()`.
 
 Only the recovery address can take back, on the source chain, what was not bridged yet: the wrong
-token, or less than the minimum. Deposit contracts are on testnet only (Base Sepolia and Solana
-devnet, in `DEPOSIT_CONTRACTS`), so the tab shows only there. `examples/cctp-kit-deposit` runs the
-whole flow against a local claimer.
+token, or less than the minimum. "Recover funds", under the form, is where users do that, in one of
+two ways:
+
+- **The widget's own Recover page**, when the claimer has recovery mode (an `ALCHEMY_API_KEY` there,
+  to list what a deposit address holds). The user picks the network, connects the recovery wallet,
+  and signs one recovery per asset. `ui.initialView: 'recover'` opens on it, and
+  `ui.recover: { chain?, recipient?, recovery? }` fills it in.
+- **A link to a page that has it**, when the claimer has none: `deposit.recoverUrl`, the Sui bridge
+  app's `https://bridge.sui.io/usdc/recover` by default, opened with the deposit in the query
+  (`network`, `chain`, `recipient`, and `recovery` when one is saved). A page built with this kit
+  passes that query to `ui.recover`. `recoverUrl: false` shows no link.
+
+Hovering or focusing (tapping, on touch) "Recovery address (optional)", "Recoverable" and
+"Non-recoverable" explains what each means. The receive panel also shows the recipient's USDC on Sui
+(`kit.suiUsdcBalance()`), and what a deposit added once it lands.
+
+Deposit contracts are on testnet only (Base Sepolia and Solana devnet, in `DEPOSIT_CONTRACTS`), so
+the tab shows only there. `examples/cctp-kit-deposit` runs the whole flow against a local claimer.
 
 ### Theming
 

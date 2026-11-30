@@ -109,6 +109,20 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	@state()
 	private _recoverSui = '';
 
+	/** The recovery address a `ui.recover` prefill names: the wallet to connect on the recover page. */
+	private _recoverHint: { chain?: ChainKey; recovery: string } | null = null;
+
+	/**
+	 * The deposit recipient's USDC on Sui, and what the last deposit added to it, shown for a
+	 * moment after it lands.
+	 */
+	@state()
+	private _suiBalance: { address: string; amount: bigint | null; gained: bigint | null } | null =
+		null;
+	/** The burn whose arrival the balance was last read after. */
+	#balanceAfter = '';
+	#gainTimer: ReturnType<typeof setTimeout> | undefined;
+
 	@state()
 	private _recoverAssets: { key: string; answer: DepositAssetsAnswer } | null = null;
 
@@ -202,6 +216,7 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	override disconnectedCallback() {
 		super.disconnectedCallback();
 		if (this.#clock) clearInterval(this.#clock);
+		clearTimeout(this.#gainTimer);
 		this.#stopDeposit?.();
 		this.#stopDeposit = undefined;
 		this.#depositKey = '';
@@ -229,11 +244,18 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		if (!this.#modeChosen && this.instance) {
 			this.#modeChosen = true;
 			if (this.instance.config.ui?.initialView === 'history') this._view = 'history';
+			const prefill = this.instance.config.ui?.recover;
+			if (prefill?.chain) this._recoverFrom = prefill.chain;
+			if (prefill?.recipient) this._recoverSui = prefill.recipient.trim();
+			if (prefill?.recovery) {
+				this._recoverHint = { chain: prefill.chain, recovery: prefill.recovery.trim() };
+			}
 			const deposit = this.instance.config.deposit;
 			if ((deposit?.defaultOpen || deposit?.only) && this.instance.depositChains().length > 0) {
 				this._mode = 'address';
 			}
 		}
+		if (kit && this.#depositMode(kit)) this.#syncSuiBalance(kit);
 		// Remember the card's height before every render so any content change can be eased.
 		if (this.hasUpdated && this._views) {
 			this.#viewsStartHeight = this._views.getBoundingClientRect().height;
@@ -445,6 +467,62 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		}
 	}
 
+	/**
+	 * Read the recipient's USDC on Sui when the recipient changes, and again when a deposit lands,
+	 * so the widget shows what it added. Sui may serve the old balance for a moment after the
+	 * claim, so a read that shows no change is tried again.
+	 */
+	#syncSuiBalance(kit: CctpKit) {
+		const { recipient } = this.depositInputsFor(kit);
+		if (!/^0x[0-9a-f]{64}$/.test(recipient)) {
+			if (this._suiBalance) this._suiBalance = null;
+			return;
+		}
+		const run = kit.stores.$deposit.get()?.latest;
+		const record = run?.burnTx
+			? kit.stores.$transfers.get().find((t) => t.sourceTxHash === run.burnTx)
+			: undefined;
+		const landed = run?.burnTx && !run.recovered && record?.status === 'complete' ? run.burnTx : '';
+		const fresh = this._suiBalance?.address !== recipient;
+		if (!fresh && landed === this.#balanceAfter) return;
+		this.#balanceAfter = landed;
+		const before = fresh ? null : this._suiBalance!.amount;
+		if (fresh) this._suiBalance = { address: recipient, amount: null, gained: null };
+		void (async () => {
+			for (let attempt = 0; attempt < (landed && before !== null ? 4 : 1); attempt++) {
+				if (attempt) await new Promise((r) => setTimeout(r, 1_500));
+				const amount = await kit.suiUsdcBalance(recipient).catch(() => null);
+				if (this._suiBalance?.address !== recipient) return;
+				if (amount === null) continue;
+				const gained = before !== null && amount > before ? amount - before : null;
+				this._suiBalance = { address: recipient, amount, gained };
+				if (gained !== null) break;
+			}
+			if (this._suiBalance?.gained) {
+				clearTimeout(this.#gainTimer);
+				this.#gainTimer = setTimeout(() => {
+					if (this._suiBalance) this._suiBalance = { ...this._suiBalance, gained: null };
+				}, DEPOSIT_SUCCESS_MS);
+			}
+		})();
+	}
+
+	private renderSuiBalance() {
+		const balance = this._suiBalance;
+		if (!balance || balance.amount === null) return nothing;
+		return html`<div class="row" part="sui-balance">
+			<span class="muted">Balance</span>
+			<span class="sui-balance">
+				${
+					balance.gained
+						? html`<span class="trusted balance-gain">+${formatUsdc(balance.gained)}</span>`
+						: nothing
+				}
+				<span>${formatUsdc(balance.amount)} USDC</span>
+			</span>
+		</div>`;
+	}
+
 	private renderDepositView(kit: CctpKit) {
 		const title = kit.config.ui?.title ?? 'Bridge USDC';
 		const inputs = this.depositInputsFor(kit);
@@ -521,6 +599,7 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 								/>`
 							: nothing
 					}
+					${this.renderSuiBalance()}
 				</div>
 			</div>
 
@@ -559,9 +638,21 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		}
 		if (!owner && !this._recoveryEditing && recovery === 'optional') {
 			return html`<div class="row" part="recovery">
-				<button type="button" class="text-button" aria-expanded="false" @click=${() => edit('')}>
-					Recovery address (optional)
-				</button>
+				${this.tip(
+					'recovery-optional',
+					html`<button
+						type="button"
+						class="text-button"
+						aria-expanded="false"
+						aria-describedby="tip-recovery-optional"
+						@click=${() => edit('')}
+					>
+						Recovery address (optional)
+					</button>`,
+					html`Add an address you own on ${inputs.from.name}. Only USDC is bridged to Sui: anything
+					else sent to the deposit address, like another token, can then be taken back by that
+					address. Without one, it stays there for good.`,
+				)}
 			</div>`;
 		}
 		return this.renderRecoveryForm(kit, from, recipient, recovery, owner);
@@ -700,16 +791,26 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 						</internal-button>
 						${
 							address.owner
-								? html`<span
-										class="trusted"
-										title="Your recovery address can take back what is not bridged"
-										>${smallCheckIcon}Recoverable</span
-									>`
-								: html`<span
-										class="warning"
-										title="Nobody can take back what is sent here and not bridged"
-										>Non-recoverable</span
-									>`
+								? this.tip(
+										'recoverable',
+										html`<span class="trusted">${smallCheckIcon}Recoverable</span>`,
+										html`Only USDC is bridged to Sui. Anything else sent here, like another token,
+										can be taken back by your recovery address ${shorten(address.owner)} on
+										${from.name}.`,
+										true,
+									)
+								: this.tip(
+										'non-recoverable',
+										html`<span class="warning">Non-recoverable</span>`,
+										html`This address has no recovery address. Only USDC is bridged to Sui: anything
+										else sent here, like another token, stays here for
+										good.${
+											kit.config.deposit?.recovery === 'optional'
+												? ' Add a recovery address above to be able to take it back.'
+												: ''
+										}`,
+										true,
+									)
 						}
 					</div>
 				</div>
@@ -729,9 +830,7 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 				${
 					address.owner
 						? nothing
-						: html`<div class="row" title="Anything that can't be bridged stays at this address">
-								<span>Recovery</span><span>None</span>
-							</div>`
+						: html`<div class="row"><span>Recovery</span><span>None</span></div>`
 				}
 			</div>
 			${this.renderDepositActivity(kit, from, state)}
@@ -1375,6 +1474,70 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		`;
 	}
 
+	/**
+	 * A tooltip for `trigger`, shown on hover and on focus (a tap, on touch). It opens as a popover
+	 * in the top layer, so the card's clipping and slide transitions cannot cut it off. A trigger
+	 * that is not focusable itself (a label) passes `focusable`; one that is (a button) names the
+	 * bubble with `aria-describedby="tip-<name>"`.
+	 */
+	private tip(name: string, trigger: unknown, text: unknown, focusable = false) {
+		const id = `tip-${name}`;
+		return html`<span
+			class="tip"
+			tabindex=${focusable ? '0' : nothing}
+			aria-describedby=${focusable ? id : nothing}
+			@mouseenter=${this.#showTip}
+			@mouseleave=${this.#hideTip}
+			@focusin=${this.#showTip}
+			@focusout=${this.#hideTip}
+			@keydown=${(e: KeyboardEvent) => {
+				if (e.key === 'Escape') this.#closeTip(e.currentTarget as HTMLElement);
+			}}
+			>${trigger}<span id=${id} class="tip-bubble" role="tooltip" popover="manual"
+				>${text}</span
+			></span
+		>`;
+	}
+
+	#showTip = (e: Event) => {
+		const host = e.currentTarget as HTMLElement;
+		const bubble = host.querySelector<HTMLElement>(':scope > .tip-bubble');
+		if (!bubble || typeof bubble.showPopover !== 'function') return;
+		if (!bubble.matches(':popover-open')) bubble.showPopover();
+		const anchor = host.getBoundingClientRect();
+		const box = bubble.getBoundingClientRect();
+		const gap = 6;
+		const top =
+			anchor.top - box.height - gap >= 8 ? anchor.top - box.height - gap : anchor.bottom + gap;
+		const left = Math.min(
+			Math.max(8, anchor.left + anchor.width / 2 - box.width / 2),
+			window.innerWidth - box.width - 8,
+		);
+		bubble.style.top = `${top}px`;
+		bubble.style.left = `${left}px`;
+		// Fixed in the top layer, it would stay put while the page moves under it.
+		if (!this.#tipScroll) {
+			this.#tipScroll = () => this.#closeTip(host);
+			window.addEventListener('scroll', this.#tipScroll, { capture: true, once: true });
+		}
+	};
+
+	#tipScroll: (() => void) | undefined;
+
+	#hideTip = (e: Event) => {
+		const host = e.currentTarget as HTMLElement;
+		// Leaving with the mouse keeps a focused tip; losing focus keeps a hovered one.
+		if (host.matches(e.type === 'focusout' ? ':hover' : ':focus-within')) return;
+		this.#closeTip(host);
+	};
+
+	#closeTip(host: HTMLElement) {
+		const bubble = host.querySelector<HTMLElement>(':scope > .tip-bubble');
+		if (bubble?.matches(':popover-open')) bubble.hidePopover();
+		if (this.#tipScroll) window.removeEventListener('scroll', this.#tipScroll, { capture: true });
+		this.#tipScroll = undefined;
+	}
+
 	/** The recover page exists when the host has recovery addresses and the service recovery mode. */
 	private showRecover(kit: CctpKit) {
 		return (
@@ -1384,16 +1547,41 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		);
 	}
 
+	/**
+	 * Recover funds: the widget's own page when the service has recovery mode, otherwise a link to
+	 * a page that has it (`deposit.recoverUrl`, the Sui bridge app by default) with the deposit's
+	 * context. Nothing while the service has not answered, or with recovery addresses off.
+	 */
 	private renderRecoverToggle(kit: CctpKit) {
-		if (!this.showRecover(kit)) return nothing;
-		return html`<button
-			type="button"
-			class="text-button"
-			part="recover-toggle"
-			@click=${() => (this._view = 'recover')}
-		>
-			Recover funds
-		</button>`;
+		if (this.showRecover(kit)) {
+			return html`<button
+				type="button"
+				class="text-button"
+				part="recover-toggle"
+				@click=${() => (this._view = 'recover')}
+			>
+				Recover funds
+			</button>`;
+		}
+		if (this._recoveryOn !== false || kit.depositChains().length === 0) return nothing;
+		const { from, recipient } = this.depositInputsFor(kit);
+		const href = kit.recoverLink({ from: from.key, recipient });
+		if (!href) return nothing;
+		const host = new URL(href).host;
+		return this.tip(
+			'recover-link',
+			html`<a
+				class="text-button recover-link"
+				part="recover-link"
+				href=${href}
+				target="_blank"
+				rel="noopener noreferrer"
+				aria-describedby="tip-recover-link"
+				>Recover funds${externalIcon}</a
+			>`,
+			html`Take back what was sent to a deposit address and not bridged, with its recovery wallet.
+			Opens ${host}.`,
+		);
 	}
 
 	/**
@@ -1409,8 +1597,21 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		const recipient = (this._recoverSui.trim() || saved[0] || suiWallet || '').toLowerCase();
 		let deposit: ReturnType<CctpKit['depositAddress']> | null = null;
 		let problem: string | null = null;
-		if (!account) problem = `Connect the recovery wallet on ${from.name}`;
-		else if (!recipient) problem = 'Enter the Sui address the deposit address was made for';
+		const hint =
+			this._recoverHint && (!this._recoverHint.chain || this._recoverHint.chain === from.key)
+				? this._recoverHint.recovery
+				: null;
+		const hintMismatch =
+			!!account &&
+			!!hint &&
+			(hint.startsWith('0x')
+				? hint.toLowerCase() !== account.address.toLowerCase()
+				: hint !== account.address);
+		if (!account) {
+			problem = hint
+				? `Connect the recovery wallet ${shorten(hint)} on ${from.name}`
+				: `Connect the recovery wallet on ${from.name}`;
+		} else if (!recipient) problem = 'Enter the Sui address the deposit address was made for';
 		else {
 			try {
 				deposit = kit.depositAddress({ from: from.key, recipient, owner: account.address });
@@ -1493,6 +1694,13 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 				</div>
 			</div>
 			${problem ? html`<p class="notice" part="notice">${problem}</p>` : nothing}
+			${
+				hintMismatch
+					? html`<p class="notice" part="notice">
+							This wallet is not ${shorten(hint!)}, the recovery address the link named.
+						</p>`
+					: nothing
+			}
 			${deposit ? this.renderRecoverAssets(kit, from, recipient, deposit.address, answer) : nothing}
 			${
 				this._recoverDone
@@ -1978,6 +2186,16 @@ function formatTook(ms: number): string {
 const checkIcon = html`<svg class="check" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 	<circle class="check-ring" cx="12" cy="12" r="11"></circle>
 	<path class="check-tick" d="M7 12.5l3.2 3.2L17 9"></path>
+</svg>`;
+
+const externalIcon = html`<svg class="external" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+	<path
+		d="M6 3.5H3.5v9h9V10M9 3h4v4M13 3 7.5 8.5"
+		stroke="currentColor"
+		stroke-width="1.5"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+	/>
 </svg>`;
 
 const smallCheckIcon = html`<svg
