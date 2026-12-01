@@ -177,6 +177,26 @@ export interface RootsCapableServer {
 }
 
 /**
+ * A request that checks its destination twice must not lose the client's roots to a failed
+ * second `roots/list`: it gets the last answer instead. A later answer that succeeds still wins.
+ */
+export function rememberRoots(server: RootsCapableServer): RootsCapableServer {
+  let last: { readonly roots: readonly Root[] } | undefined;
+  return {
+    getClientCapabilities: () => server.getClientCapabilities(),
+    listRoots: async (params, options) => {
+      try {
+        last = await server.listRoots(params, options);
+        return last;
+      } catch (error) {
+        if (last === undefined) throw error;
+        return last;
+      }
+    },
+  };
+}
+
+/**
  * Convert MCP roots to absolute directory paths. Only `file:` URIs are
  * meaningful for local sandboxing; any other scheme is ignored.
  */

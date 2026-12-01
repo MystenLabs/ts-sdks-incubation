@@ -77,6 +77,6 @@ describe("the download recheck against the client's roots", () => {
         "Destination",
         {},
       ),
-    ).rejects.toThrow(/none of the configured folders/);
+    ).rejects.toThrow(/cannot be used/);
   });
 });

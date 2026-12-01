@@ -6,9 +6,12 @@ import { CONSOLE_MCP_SRC, inputSchemaBlockOf, toolRegistrationBlock } from "./to
 // bin/console-mcp.ts actually wires it into both delete tools' inputSchema.
 
 describe("delete tools wire confirmDestructive into their input schema", () => {
-  it.each(["delete_bucket", "delete_file", "delete_folder"])("%s requires confirm: confirmDestructive", (name) => {
-    expect(inputSchemaBlockOf(CONSOLE_MCP_SRC, name)).toMatch(/confirm:\s*confirmDestructive/);
-  });
+  it.each(["delete_bucket", "delete_file", "delete_folder"])(
+    "%s requires confirm: confirmDestructive",
+    (name) => {
+      expect(inputSchemaBlockOf(CONSOLE_MCP_SRC, name)).toMatch(/confirm:\s*confirmDestructive/);
+    },
+  );
 
   // COMG-1021: the client now takes `confirm` as a parameter, so the flag cannot
   // originate there. This pins the other half, that the handler hands on the

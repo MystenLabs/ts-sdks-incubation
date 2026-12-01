@@ -128,6 +128,7 @@ import {
   overwriteConfirmationMessage,
 } from "../src/elicitation";
 import {
+  rememberRoots,
   resolveDownloadDestWithinRoots,
   resolvePathWithinRoots,
   selectAllowedDirs,
@@ -899,8 +900,9 @@ server.registerTool(
           // fiber so the walk no longer stalls the event loop (it is NOT
           // cancellable: see upload_file's comment for why), plain-Error
           // passthrough so the tool's output text is unaffected by the move.
+          const roots = rememberRoots(server.server);
           const resolvedPath = yield* Effect.tryPromise({
-            try: () => resolveDownloadDestWithinRoots(server.server, destPath, "Destination"),
+            try: () => resolveDownloadDestWithinRoots(roots, destPath, "Destination"),
             catch: (e) => (e instanceof Error ? e : new Error(String(e))),
           });
           // After the sandbox check, so a refused destination never costs the human a prompt.
@@ -919,7 +921,7 @@ server.registerTool(
             overwrite ?? false,
             async () => {
               const currentPath = await resolveDownloadDestWithinRoots(
-                server.server,
+                roots,
                 destPath,
                 "Destination",
               );

@@ -165,8 +165,8 @@ export function deleteFolderConfirmationMessage(args: {
   readonly deleteContents: boolean;
 }): string {
   return (
-    `Permanently delete subfolder ${JSON.stringify(args.folderId)} of bucket ` +
-    `${JSON.stringify(args.bucketId)}` +
+    `Permanently delete subfolder ${quoteForDisplay(args.folderId)} of bucket ` +
+    `${quoteForDisplay(args.bucketId)}` +
     (args.deleteContents ? " and every file and subfolder below it" : "") +
     "? Console has no undelete."
   );
