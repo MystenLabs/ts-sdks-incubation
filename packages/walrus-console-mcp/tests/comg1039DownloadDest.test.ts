@@ -277,8 +277,11 @@ describe("download_file dest-symlink wiring (COMG-1039)", () => {
   it("resolves the dest unconditionally, before overwrite is consulted", () => {
     expect(block).toMatch(/const roots = rememberRoots\(server\.server\);/);
     expect(block).toMatch(
-      /try:\s*\(\)\s*=>\s*resolveDownloadDestWithinRoots\(roots,\s*destPath,\s*"Destination"\)/,
+      /const resolveDest = \(\) =>\s*resolveDownloadDestWithinRoots\(roots,\s*destPath,\s*"Destination"\)/,
     );
+    expect(block.match(/resolveDownloadDestWithinRoots\(/g)).toHaveLength(1);
+    expect(block).toMatch(/try:\s*resolveDest,/);
+    expect(block).toMatch(/const currentPath = await resolveDest\(\);/);
     expect(block).not.toMatch(/overwrite\s*\?\s*destPath/);
     expect(block).toMatch(/storage\.downloadFile\([\s\S]*resolvedPath,\s*overwrite \?\? false/);
   });

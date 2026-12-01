@@ -192,6 +192,19 @@ describe.each([
     expect(textOf(result)).toContain("Nothing was deleted.");
   }, 20_000);
 
+  it("is refused without confirm: true, before any prompt or Console request", async () => {
+    const { requests, prompts, result } = await probe({
+      tool,
+      args: () => Object.fromEntries(Object.entries(args()).filter(([key]) => key !== "confirm")),
+      capabilities: ELICIT,
+      onElicit: accept,
+    });
+
+    expect(prompts).toEqual([]);
+    expect(requests).toEqual([]);
+    expect(result.isError).toBe(true);
+  }, 20_000);
+
   it.each(unconfirmed)(
     "refuses deletion after a $label",
     async ({ onElicit, reason }) => {

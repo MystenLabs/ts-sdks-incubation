@@ -900,9 +900,11 @@ server.registerTool(
           // fiber so the walk no longer stalls the event loop (it is NOT
           // cancellable: see upload_file's comment for why), plain-Error
           // passthrough so the tool's output text is unaffected by the move.
+          // One view of the roots for both checks, so a failed second roots/list cannot drop them.
           const roots = rememberRoots(server.server);
+          const resolveDest = () => resolveDownloadDestWithinRoots(roots, destPath, "Destination");
           const resolvedPath = yield* Effect.tryPromise({
-            try: () => resolveDownloadDestWithinRoots(roots, destPath, "Destination"),
+            try: resolveDest,
             catch: (e) => (e instanceof Error ? e : new Error(String(e))),
           });
           // After the sandbox check, so a refused destination never costs the human a prompt.
@@ -920,11 +922,7 @@ server.registerTool(
             resolvedPath,
             overwrite ?? false,
             async () => {
-              const currentPath = await resolveDownloadDestWithinRoots(
-                roots,
-                destPath,
-                "Destination",
-              );
+              const currentPath = await resolveDest();
               if (currentPath !== resolvedPath) {
                 throw new Error(
                   "The approved destination changed during the request. No file was written.",
