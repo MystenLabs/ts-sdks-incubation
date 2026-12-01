@@ -233,7 +233,7 @@ describe.each([
   }, 20_000);
 
   it("names the target in the prompt as data, not markup", async () => {
-    const hostile = `x"><b>boom</b>`;
+    const hostile = `x"><b>boom</b>\u202e`;
     const { prompts } = await probe({
       tool,
       args: () => ({ bucketId: hostile, fileId: hostile, folderId: hostile, confirm: true }),
@@ -241,7 +241,7 @@ describe.each([
       onElicit: decline,
     });
 
-    expect(prompts[0]).toContain(JSON.stringify(hostile));
+    expect(prompts[0]).toContain(String.raw`"x\"><b>boom</b>\u202e"`);
   }, 20_000);
 });
 
@@ -255,6 +255,27 @@ describe("delete_bucket says when the files go too", { timeout: 30_000 }, () => 
     });
 
     expect(prompts[0]).toMatch(/every file/i);
+  }, 20_000);
+});
+
+describe("delete_folder says when the contents go too", { timeout: 30_000 }, () => {
+  it("names the contents in the prompt and sends deleteContents once confirmed", async () => {
+    const { prompts, requests } = await probe({
+      tool: "delete_folder",
+      args: () => ({
+        bucketId: BUCKET_ID,
+        folderId: FOLDER_ID,
+        confirm: true,
+        deleteContents: true,
+      }),
+      capabilities: ELICIT,
+      onElicit: accept,
+    });
+
+    expect(prompts[0]).toMatch(/every file and subfolder below it/);
+    expect(requests[0]).toBe(
+      `DELETE /api/v1/buckets/${BUCKET_ID}/folders/${FOLDER_ID}?confirm=true&deleteContents=true`,
+    );
   }, 20_000);
 });
 

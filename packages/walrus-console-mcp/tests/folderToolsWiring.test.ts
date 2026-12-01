@@ -180,6 +180,20 @@ describe("folder tools send their folder fields to Console", { timeout: 30_000 }
     expect(JSON.parse(textOf(result))).toMatchObject({ folder_id: null, folders: [] });
     expect(seen.map((s) => s.line)).toEqual([`GET /api/v1/buckets/${BUCKET_ID}`]);
   });
+
+  it("list_folders forwards limit and cursor to the children request", async () => {
+    const { seen, result } = await call("list_folders", {
+      bucketId: BUCKET_ID,
+      folderId: SUB_ID,
+      limit: 5,
+      cursor: "next-page",
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(seen.map((s) => s.line)).toEqual([
+      `GET /api/v1/buckets/${BUCKET_ID}/folders/${SUB_ID}/children?limit=5&cursor=next-page`,
+    ]);
+  });
 });
 
 describe("upload_file forwards folderId", () => {

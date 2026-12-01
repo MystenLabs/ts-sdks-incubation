@@ -5,7 +5,7 @@ import { ConsoleConfigTag } from "../src/config";
 import { ConsoleApiClient, parseConsoleErrorBody } from "../src/console/ConsoleApiClient";
 import { pathSegment } from "../src/console/pathSegment";
 import { ConsoleApiError } from "../src/console/errors";
-import type { BucketId, FileId, SpaceId } from "../src/console/types";
+import type { BucketId, FileId, FolderId, SpaceId } from "../src/console/types";
 import { clearSecrets, REDACTION_PLACEHOLDER, registerSecret } from "../src/redaction";
 
 /**
@@ -23,6 +23,7 @@ type Api = typeof ConsoleApiClient.Service;
 
 const cases: Array<[string, (api: Api, id: string) => Effect.Effect<unknown, unknown>]> = [
   ["listBuckets", (api, id) => api.listBuckets({ spaceId: id as SpaceId })],
+  ["createBucket", (api, id) => api.createBucket(id as SpaceId, "notes", "0x1", [])],
   ["finalizeBucket", (api, id) => api.finalizeBucket(id as BucketId, "sig")],
   ["getBucketById", (api, id) => api.getBucketById(id as BucketId)],
   ["updateBucket", (api, id) => api.updateBucket(id as BucketId, { name: "n" })],
@@ -30,6 +31,10 @@ const cases: Array<[string, (api: Api, id: string) => Effect.Effect<unknown, unk
   [
     "deleteBucket",
     (api, id) => api.deleteBucket(id as BucketId, { confirm: true, deleteContents: false }),
+  ],
+  [
+    "uploadBucketFile",
+    (api, id) => api.uploadBucketFile(id as BucketId, new Uint8Array([1]), "notes.txt"),
   ],
   ["getBucketFile", (api, id) => api.getBucketFile(id as BucketId, id as FileId)],
   ["getFileUploadStatus", (api, id) => api.getFileUploadStatus(id as BucketId, id as FileId)],
@@ -42,6 +47,17 @@ const cases: Array<[string, (api: Api, id: string) => Effect.Effect<unknown, unk
     (api, id) => api.updateBucketMetadata(id as BucketId, { description: "d" }),
   ],
   ["listBucketFiles", (api, id) => api.listBucketFiles(id as BucketId)],
+  [
+    "createFolder",
+    (api, id) => api.createFolder(id as BucketId, { parentFolderId: id as FolderId, name: "n" }),
+  ],
+  ["listChildFolders", (api, id) => api.listChildFolders(id as BucketId, id as FolderId)],
+  ["updateFolder", (api, id) => api.updateFolder(id as BucketId, id as FolderId, { name: "n" })],
+  [
+    "deleteFolder",
+    (api, id) =>
+      api.deleteFolder(id as BucketId, id as FolderId, { confirm: true, deleteContents: false }),
+  ],
   ["getApiKeyStatus", (api, id) => api.getApiKeyStatus(id)],
   ["executeSponsored", (api, id) => api.executeSponsored(id, "sig")],
 ];
