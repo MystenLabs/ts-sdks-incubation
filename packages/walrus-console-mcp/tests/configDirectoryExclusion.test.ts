@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -27,6 +35,23 @@ afterEach(() => {
 });
 
 describe("config-directory exclusion", () => {
+  it.each(["config.json", "anchors.json", join("minted-keys", "key.json")])(
+    "refuses a hard link to the stored %s from inside an allowed folder",
+    async (stored) => {
+      const store = join(root, "config-home", "walrus-console-mcp");
+      mkdirSync(join(store, "minted-keys"), { recursive: true });
+      writeFileSync(join(store, stored), "{}");
+      mkdirSync(join(root, "ws"));
+      linkSync(join(store, stored), join(root, "ws", "copy.json"));
+
+      await expect(
+        resolvePathWithinRoots(noRoots, join(root, "ws", "copy.json"), "Source", {}, [
+          join(root, "ws"),
+        ]),
+      ).rejects.toThrow(/config/);
+    },
+  );
+
   it("refuses reading its own config even when an allowed ancestor contains it", async () => {
     await expect(
       resolvePathWithinRoots(
