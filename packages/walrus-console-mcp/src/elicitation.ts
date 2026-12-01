@@ -95,7 +95,7 @@ export function apiKeyMintConfirmationMessage(args: {
 }): string {
   return (
     "Mint a live, billable Console API key" +
-    (args.label ? ` labeled ${JSON.stringify(args.label)}` : "") +
+    (args.label ? ` labeled ${quoteForDisplay(args.label)}` : "") +
     ` (${args.permission})? This cannot be undone by this client — only a human, by ` +
     `hand in the Console UI's Integrations table, can revoke it.`
   );

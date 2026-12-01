@@ -10,7 +10,14 @@ import {
   statSync,
   type BigIntStats,
 } from "node:fs";
-import { access, lstat, open as openFileAsync, readlink, realpath } from "node:fs/promises";
+import {
+  access,
+  lstat,
+  open as openFileAsync,
+  readdir,
+  readlink,
+  realpath,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import {
   basename,
@@ -241,6 +248,18 @@ async function pathIdentity(path: string): Promise<string | undefined> {
     return fileIdentity(await lstat(toNamespacedPath(path), { bigint: true }));
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
+    throw error;
+  }
+}
+
+async function filesBelow(dir: string): Promise<string[]> {
+  try {
+    const entries = await readdir(toNamespacedPath(dir), { recursive: true, withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name));
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return [];
     throw error;
   }
 }
@@ -873,7 +892,9 @@ export async function selectAllowedDirs(
     const paths = await Promise.all(
       [getConfigDir(), getConfigFilePath(), getAdminConfigFilePath()].map(toRealPathAsync),
     );
-    const identities = (await Promise.all(paths.map(pathIdentity))).filter(
+    // Every file the server stores (anchors, minted keys), so a hard link to one is refused too.
+    const stored = await filesBelow(paths[0] ?? getConfigDir());
+    const identities = (await Promise.all([...paths, ...stored].map(pathIdentity))).filter(
       (id) => id !== undefined,
     );
     protectedPaths = { paths, identities: new Set(identities) };
@@ -942,7 +963,7 @@ export async function selectAllowedDirs(
         const id = fileIdentity(info);
         if (
           (id !== undefined && id === homeId) ||
-          (homeForRefusal !== undefined && isHomeDirectory(path, homeForRefusal, platform))
+          isHomeDirectory(path, homeForRefusal, platform)
         ) {
           refusedRoots.push(dir);
           continue;
