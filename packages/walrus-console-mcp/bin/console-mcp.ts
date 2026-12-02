@@ -849,8 +849,8 @@ const BULK_ROWS_DESCRIPTION =
   "refused type, or a file at least as large as one a full space refused or as one that needs " +
   "more funding than the account's whole daily limit, once the call has read that refusal, " +
   "while smaller files are still tried; " +
-  "or upload_unconfirmed, which also stops the batch: no answer came back, so the file may be " +
-  "stored; check list_files before sending it again) or `skipped` (a file named twice). Files not sent are not rows: summary.notSent " +
+  "or upload_unconfirmed: the file may be stored, so check list_files before sending it again; " +
+  "when no answer came back at all, it also stops the batch) or `skipped` (a file named twice). Files not sent are not rows: summary.notSent " +
   "counts them and `next` holds the complete calls that send them. That happens when no upload " +
   `or folder request may start any more (after ${BULK_START_BUDGET_MS / 1000} seconds, so the ` +
   "call normally returns inside a client's request timeout) or when the batch stopped " +

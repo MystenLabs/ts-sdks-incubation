@@ -348,6 +348,11 @@ export function classifyUploadFailure(error: unknown, now: number = Date.now()):
       // file was not stored.
       return { scope: "batch", transient: true, unanswered: true, error: rowError };
     }
+    if (status === 202) {
+      // Accepted, but the answer named no file: it is probably stored. Console
+      // did answer, so the batch goes on.
+      return { scope: "file", error: { code: "upload_unconfirmed", message: error.message } };
+    }
     if (status === undefined) {
       // Refused here without Console storing anything: an id the path builder
       // refuses, or a redirect off Console. Every later file meets it too.
