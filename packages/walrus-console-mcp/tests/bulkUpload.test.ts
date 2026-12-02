@@ -1732,3 +1732,27 @@ describe("upload_dir and a directory swapped during the call", () => {
     });
   });
 });
+
+describe("upload_dir and directory names that hide their text", () => {
+  it.each([
+    ["RIGHT-TO-LEFT OVERRIDE", "‮"],
+    ["NEXT LINE (C1)", "\u0085"],
+  ])("does not mirror a directory named with %s; its files get a refused row", async (_, char) => {
+    const stub = makeConsole();
+    await write("tree/plain.txt");
+    await write(`tree/a${char}b/inside.txt`);
+
+    const result = await run(uploadDirectory(dir("tree"), deps()), stub.layer);
+
+    expect(stub.creates).toEqual([]);
+    expect(stub.uploads.map((u) => u.name)).toEqual(["plain.txt"]);
+    expect(result.folders).toEqual([
+      expect.objectContaining({
+        path: `a${char}b`,
+        state: "failed",
+        filesNotUploaded: 1,
+        error: expect.objectContaining({ code: "invalid_folder_name" }),
+      }),
+    ]);
+  });
+});

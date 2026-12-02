@@ -993,6 +993,17 @@ interface WalkedDir {
   readonly nameProblem?: string;
 }
 
+/**
+ * Why a local directory's name is not mirrored as a Console folder: Console's
+ * rules, and also no directional or control character (U+202E, U+0085, ...),
+ * which would let a folder name read as something it is not.
+ */
+const mirrorNameProblem = (name: string): string | undefined =>
+  folderNameProblem(name) ??
+  (/[\p{Bidi_Control}\p{Cc}]/u.test(name)
+    ? "Name contains a directional or control character."
+    : undefined);
+
 const compareNames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const tooLarge = (dir: string, what: string) =>
@@ -1119,7 +1130,7 @@ const walk = Effect.fn("bulkUpload.walk")(function* (
             continue;
           }
           // Walked even under a name Console refuses, for filesNotUploaded.
-          const problem = folderNameProblem(entry.name);
+          const problem = mirrorNameProblem(entry.name);
           const counted = limited && problem === undefined;
           if (counted) {
             counts.dirs += 1;
@@ -1230,7 +1241,7 @@ export const uploadDirectory = Effect.fn("bulkUpload.uploadDirectory")(function*
   // With asSubfolder the directory is the one child of the destination, and a
   // name Console refuses leaves nothing to send: walked to count, as below one.
   const selfProblem =
-    input.asSubfolder === true ? folderNameProblem(path.basename(dir)) : undefined;
+    input.asSubfolder === true ? mirrorNameProblem(path.basename(dir)) : undefined;
   const walked = yield* walk(dir, input.recursive, selfProblem === undefined);
   const base = input.asSubfolder === true ? path.dirname(dir) : dir;
   const shown = (p: string) => path.relative(base, p).split(path.sep).join("/");
