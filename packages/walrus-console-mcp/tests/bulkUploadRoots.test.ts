@@ -105,3 +105,108 @@ describe("upload_dir when roots/list fails partway through", { timeout: 60_000 }
     expect(files.filter((f) => f.error?.code === "local_path")).toEqual([]);
   }, 30_000);
 });
+
+// R7 (clud-bot round 4): each file of a bulk call reruns the folder selection,
+// a roots/list included. The remembered view keeps a success but not a failure,
+// so a client that answers once and then never answers costs roots/list's 1.5 s
+// timeout on every file.
+async function uploadFilesWithSilentRoots(workspace: string, localPaths: string[]) {
+  const seen: string[] = [];
+  const stub = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      seen.push(`${req.method} ${req.url}`);
+      const bucket = req.method === "GET" && req.url === `/api/v1/buckets/${BUCKET_ID}`;
+      res.writeHead(bucket ? 200 : 500, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify(
+          bucket
+            ? { data: { id: BUCKET_ID, root_folder_id: ROOT_ID, seal_policy_id: null } }
+            : { error: "test stub: unexpected request" },
+        ),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  cleanup.push(() => new Promise<void>((resolve) => stub.close(() => resolve())));
+  const address = stub.address();
+  if (address === null || typeof address === "string") throw new Error("stub did not bind");
+
+  const configHome = tmp("walrus-mcp-roots-config-");
+  const entry = fileURLToPath(new URL("../bin/console-mcp.ts", import.meta.url));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", entry],
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      HOME: tmp("walrus-mcp-roots-home-"),
+      XDG_CONFIG_HOME: configHome,
+      APPDATA: configHome,
+      LOCALAPPDATA: configHome,
+      CONSOLE_API_KEY: "hbr_probe_fake_key_value",
+      CONSOLE_API_BASE_URL: `http://127.0.0.1:${address.port}`,
+    },
+    stderr: "ignore",
+  });
+  cleanup.push(() => transport.close());
+
+  const client = new Client(
+    { name: "bulk-roots-probe", version: "0.0.0" },
+    { capabilities: { roots: {} } },
+  );
+  let rootsCalls = 0;
+  client.setRequestHandler(ListRootsRequestSchema, async () => {
+    rootsCalls += 1;
+    // Never settles: the server's own 1.5 s timeout is what ends the request.
+    if (rootsCalls > 1) return new Promise<never>(() => {});
+    return { roots: [{ uri: pathToFileURL(workspace).href }] };
+  });
+  await client.connect(transport);
+  await dropStartupCheckIn(seen, (line) => line === STARTUP_CHECK_IN);
+
+  const before = rootsCalls;
+  const started = performance.now();
+  const result = (await client.callTool({
+    name: "upload_files",
+    arguments: { bucketId: BUCKET_ID, localPaths },
+  })) as CallToolResult;
+  const elapsedMs = performance.now() - started;
+  const block = result.content[0];
+  if (block?.type !== "text") throw new Error("expected a text block");
+  const body = JSON.parse(block.text) as {
+    files: { path: string; state: string; error?: { code: string; message: string } }[];
+  };
+  return { files: body.files, rootsBefore: before, rootsCalls: rootsCalls - before, elapsedMs };
+}
+
+describe("upload_files when roots/list answers once and then never", { timeout: 60_000 }, () => {
+  it("R7: asks roots/list at most twice for five paths, not once per path", async () => {
+    const workspace = tmp("walrus-mcp-roots-ws-");
+    // Subdirectories, so every path is resolved and refused on its own row with
+    // no Console request: the stub has no Seal policy to upload under, and a
+    // refused upload would stop the batch after the first path.
+    const paths = ["a", "b", "c", "d", "e"].map((n) => {
+      const p = path.join(workspace, n);
+      fs.mkdirSync(p);
+      return p;
+    });
+
+    const { files, rootsBefore, rootsCalls, elapsedMs } = await uploadFilesWithSilentRoots(
+      workspace,
+      paths,
+    );
+    process.stdout.write(
+      `\n[R7] roots/list before the call: ${rootsBefore}; during it: ${rootsCalls}; ` +
+        `call took ${Math.round(elapsedMs)} ms; rows: ` +
+        `${JSON.stringify(files.map((f) => [path.basename(f.path), f.state, f.error?.message.replaceAll(workspace, "<ws>")]))}\n`,
+    );
+
+    expect(rootsBefore).toBe(0);
+    // Each path got past the sandbox on the remembered roots.
+    expect(files.map((f) => f.error?.message)).toEqual(
+      paths.map((p) => `${p} is not a file. Not uploaded; use upload_dir for a directory.`),
+    );
+    expect(rootsCalls).toBeLessThanOrEqual(2);
+    expect(elapsedMs).toBeLessThan(4_000);
+  }, 45_000);
+});
