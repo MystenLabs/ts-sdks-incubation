@@ -96,7 +96,7 @@ describe("upload_dir and a link whose target a mirror leaves out", () => {
       stub.layer,
     );
 
-    expect(stub.uploads.map((u) => u.name)).toEqual(["ok-link.txt", "visible.txt"]);
+    expect(stub.uploads.map((u) => u.name)).toEqual(["visible.txt", "ok-link.txt"]);
     expect(result.skippedEntries).toEqual([
       { path: ".env", reason: "hidden" },
       { path: "cfg.txt", reason: "hidden" },
@@ -161,12 +161,12 @@ describe("upload_dir, a link left for `next`", () => {
     return run(effect, layer);
   };
 
-  it("keeps the link's own name, and stores a linked target once, as an uncut run does", async () => {
+  it("keeps a link's own name, and stores a linked target once, as an uncut run does", async () => {
     await write("tree/a00.txt");
     await write("tree/a01.txt");
     await write("tree/target-here.txt");
     await write("elsewhere/target.txt");
-    // Sorted before its target, so the link is the one stored and the target the duplicate.
+    // Sorted before its target, yet the target is stored under its own name and the link is the duplicate.
     link("tree/b-link.txt", at("tree", "target-here.txt"));
     link("tree/zz-link.txt", at("elsewhere", "target.txt"));
 
@@ -197,20 +197,17 @@ describe("upload_dir, a link left for `next`", () => {
           bucketId: BUCKET,
           localPaths: [
             at("tree", "a01.txt"),
-            at("tree", "b-link.txt"),
-            // The same file as b-link.txt, already set aside: not handed back twice.
+            at("tree", "target-here.txt"),
+            // b-link.txt is the same file as target-here.txt, already set aside: not handed back twice.
             at("tree", "zz-link.txt"),
           ],
-          names: [
-            { localPath: at("tree", "b-link.txt"), name: "b-link.txt" },
-            { localPath: at("tree", "zz-link.txt"), name: "zz-link.txt" },
-          ],
+          names: [{ localPath: at("tree", "zz-link.txt"), name: "zz-link.txt" }],
         },
       },
     ]);
     await send(first.next![0]!, stub.layer);
 
-    expect(uncut.storedIn(ROOT)).toEqual(["a00.txt", "a01.txt", "b-link.txt", "zz-link.txt"]);
+    expect(uncut.storedIn(ROOT)).toEqual(["a00.txt", "a01.txt", "target-here.txt", "zz-link.txt"]);
     expect(stub.storedIn(ROOT)).toEqual(uncut.storedIn(ROOT));
   });
 });

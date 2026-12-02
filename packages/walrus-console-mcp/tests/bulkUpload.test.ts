@@ -1154,7 +1154,7 @@ describe("upload_dir", () => {
     }
   });
 
-  it("stores a linked file under the link's own name, and its target only once", async (ctx) => {
+  it("stores a linked file once, under its own name, when the link sorts before it", async (ctx) => {
     const stub = makeConsole();
     await write("dir/real.txt");
     try {
@@ -1168,10 +1168,10 @@ describe("upload_dir", () => {
 
     const result = await run(uploadDirectory(dir("dir"), deps()), stub.layer);
 
-    expect(stub.uploads.map((u) => u.name)).toEqual(["alias.txt"]);
+    expect(stub.uploads.map((u) => u.name)).toEqual(["real.txt"]);
     expect(result.files.map((r) => [r.path, r.state])).toEqual([
-      ["alias.txt", "queued"],
-      ["real.txt", "skipped"],
+      ["real.txt", "queued"],
+      ["alias.txt", "skipped"],
     ]);
   });
 
@@ -1340,7 +1340,7 @@ describe("upload_dir", () => {
 
     const result = await run(uploadDirectory(dir("dir"), deps()), stub.layer);
 
-    expect(stub.uploads.map((u) => u.name)).toEqual(["ok-link.txt", "visible.txt"]);
+    expect(stub.uploads.map((u) => u.name)).toEqual(["visible.txt", "ok-link.txt"]);
     expect(result.skippedEntries).toEqual([
       { path: ".env", reason: "hidden" },
       { path: "cfg.txt", reason: "hidden" },

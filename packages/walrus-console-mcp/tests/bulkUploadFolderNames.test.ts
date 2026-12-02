@@ -244,7 +244,7 @@ describe("upload_dir and a subdirectory it cannot list", () => {
 });
 
 describe("upload_dir and a link to a file", () => {
-  it("stores it under the link's own name, and the target only once", async () => {
+  it("stores the file once, under its own name, when the link sorts before it", async () => {
     const stub = makeConsole();
     await writeIn(tmp, "links/real.txt");
 
@@ -256,10 +256,10 @@ describe("upload_dir and a link to a file", () => {
       stub.layer,
     );
 
-    expect(stub.uploads.map((u) => u.name)).toEqual(["alias.txt"]);
+    expect(stub.uploads.map((u) => u.name)).toEqual(["real.txt"]);
     expect(result.files.map((r) => [r.path, r.state, r.error?.code])).toEqual([
-      ["alias.txt", "queued", undefined],
-      ["real.txt", "skipped", "duplicate_path"],
+      ["real.txt", "queued", undefined],
+      ["alias.txt", "skipped", "duplicate_path"],
     ]);
   });
 });

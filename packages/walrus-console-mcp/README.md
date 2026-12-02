@@ -342,17 +342,18 @@ path below the directory, so `notes.txt -> .env` is skipped), links to directori
 subdirectories it cannot read, and lists them in `skippedEntries`. A file or subdirectory handed
 back in `next` is judged by these rules when it is handed back, wherever it then resolves; one that
 no longer resolves goes back unjudged. `next` itself is checked by the sandbox only, against the
-allowed folders. A link to a file is uploaded under the link's own name. A file reached twice in
-one call is uploaded once; for a file handed back in `next`, that holds only when its real path
-lies below the directory or below one this call has already sent from. A file reached again through
-a subdirectory handed back in `next` can be uploaded again: for example, a link sent before the
-budget ran out, and its target in a subdirectory not reached. A subdirectory whose subfolder cannot
-be made (a name Console refuses or one with a directional, control or invisible format character, a
-file holding the name, the folder limit) is reported in `folders` with `filesNotUploaded`, and not
-renamed; its files never go to another folder. Below a name Console refuses, the tree is still read
-to count those files (under the 10,000-entry limit, not the file and subdirectory limits), and
-hidden or skipped entries there are listed too. After the folder limit, a subfolder that already
-exists still takes its files.
+allowed folders. A link to a file is uploaded under the link's own name, unless the file is in the
+same directory: the file then keeps its own name and the link is skipped as a duplicate. A file
+reached twice in one call is uploaded once; for a file handed back in `next`, that holds only when
+its real path lies below the directory or below one this call has already sent from. A file reached
+again through a subdirectory handed back in `next` can be uploaded again: for example, a link sent
+before the budget ran out, and its target in a subdirectory not reached. A subdirectory whose
+subfolder cannot be made (a name Console refuses or one with a directional, control or invisible
+format character, a file holding the name, the folder limit) is reported in `folders` with
+`filesNotUploaded`, and not renamed; its files never go to another folder. Below a name Console
+refuses, the tree is still read to count those files (under the 10,000-entry limit, not the file
+and subdirectory limits), and hidden or skipped entries there are listed too. After the folder
+limit, a subfolder that already exists still takes its files.
 
 A name Console finds taken is stored with a ` (n)` suffix, and the row's `name` and
 `renamedFrom` show it. A subfolder of the destination always takes a name. A file takes it across

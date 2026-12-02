@@ -1215,7 +1215,10 @@ const walk = Effect.fn("bulkUpload.walk")(function* (
           skipped.push({ localPath: full, reason: "not_a_regular_file" });
         }
       }
-      return { localPath: dir, name, files, dirs };
+      // A file reached twice is sent once, under the first name sent: links go
+      // after the directory's own files, so a file beside its link keeps its name.
+      const ordered = [...files.filter((f) => !f.linked), ...files.filter((f) => f.linked)];
+      return { localPath: dir, name, files: ordered, dirs };
     });
 
   const tree = yield* visit(root, path.basename(root), limited);

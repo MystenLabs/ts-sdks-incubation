@@ -982,7 +982,9 @@ server.registerTool(
       "or subdirectory handed back in `next` is judged by these rules when it is handed back, " +
       "wherever it then resolves (one that no longer resolves goes back unjudged); `next` " +
       "itself is checked by the sandbox only. A link to a file is uploaded under the link's own " +
-      "name. A file reached twice in one call is uploaded once; for a file handed back in " +
+      "name, unless the file is in the same directory: the file then keeps its own name and " +
+      "the link is skipped as a duplicate. A file reached twice in one call is uploaded once; " +
+      "for a file handed back in " +
       "`next`, only when its real path lies below the directory or below one this call has " +
       "already sent from. A file reached again through a subdirectory handed back in `next` " +
       "can be uploaded again. Up to " +
