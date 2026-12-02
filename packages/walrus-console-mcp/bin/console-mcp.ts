@@ -1817,9 +1817,9 @@ server.registerTool(
       "the user before clearing a field that already has content. A rename can change the " +
       "file's name but not its extension — the extension is fixed at upload and Console " +
       "refuses a `name` whose extension differs from the current one " +
-      "(code: extension_change_not_allowed). A name another file of the bucket already has, " +
-      "in any folder, may be refused (409, already exists in this bucket). At least one field " +
-      "is required.",
+      "(code: extension_change_not_allowed). A name a file in another folder of the bucket " +
+      "already has may be refused (409, already exists in this bucket). At least one field is " +
+      "required.",
     inputSchema: {
       fileId: z.string().describe("The file's id, from list_files."),
       name: z
