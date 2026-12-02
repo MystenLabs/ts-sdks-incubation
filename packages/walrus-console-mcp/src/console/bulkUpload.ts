@@ -484,10 +484,10 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
 
 /**
  * Device and inode, so two hard links to one file are one file. A file system
- * that reports no inode (0) falls back to the real path.
+ * that reports no inode (0) gives none, and the real path alone tells files apart.
  */
-const fileIdentity = (realPath: string, stat: BigIntStats): string =>
-  stat.ino === 0n ? realPath : `${stat.dev}:${stat.ino}`;
+const fileIdentity = (stat: BigIntStats): string | undefined =>
+  stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
 
 const budgetSpent = (b: Batch) => b.work > 0 && b.now() - b.start > BULK_START_BUDGET_MS;
 
@@ -646,8 +646,8 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       const stat = yield* Effect.either(
         Effect.tryPromise(() => fs.stat(resolved.right, { bigint: true })),
       );
-      const keys = [resolved.right];
-      if (stat._tag === "Right") keys.push(fileIdentity(resolved.right, stat.right));
+      const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
+      const keys = identity === undefined ? [resolved.right] : [resolved.right, identity];
       if (keys.some((key) => b.seen.has(key))) return duplicate(resolved.right, "not sent again");
       for (const key of keys) b.seen.add(key);
     }
@@ -689,9 +689,11 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       message: `${resolved.right} is not a file. Not uploaded; use upload_dir for a directory.`,
     });
   }
-  const identity = fileIdentity(resolved.right, stat.right);
-  if (b.seen.has(identity)) return duplicate(resolved.right, "uploaded once");
-  b.seen.add(identity);
+  const identity = fileIdentity(stat.right);
+  if (identity !== undefined) {
+    if (b.seen.has(identity)) return duplicate(resolved.right, "uploaded once");
+    b.seen.add(identity);
+  }
   const size = Number(stat.right.size);
   if (b.quotaCeiling !== undefined && size >= b.quotaCeiling) {
     return fail(
