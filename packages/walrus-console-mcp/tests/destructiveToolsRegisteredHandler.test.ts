@@ -255,6 +255,8 @@ describe.each([
     });
 
     expect(prompts[0]).toContain(String.raw`"x\"><b>boom</b>\u202e"`);
+    // Every id in the prompt, not only the first: none may carry a raw bidi control.
+    expect(prompts[0]).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
   }, 20_000);
 });
 
@@ -376,6 +378,19 @@ describe("download_file with overwrite: true", { timeout: 30_000 }, () => {
 
     expect(prompts).toEqual([]);
     expect(requests.length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it("names the file and bucket in the prompt with bidi controls escaped", async () => {
+    const hostile = `x"><b>boom</b>\u202e`;
+    const { prompts } = await probe({
+      tool: "download_file",
+      args: args({ bucketId: hostile, fileId: hostile, overwrite: true, confirm: true }),
+      capabilities: ELICIT,
+      onElicit: decline,
+    });
+
+    expect(prompts[0]).toContain(`with file ${String.raw`"x\"><b>boom</b>\u202e"`}`);
+    expect(prompts[0]).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
   }, 20_000);
 
   it("is refused for a dotfile destination without ever prompting", async () => {
