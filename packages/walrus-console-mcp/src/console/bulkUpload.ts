@@ -233,11 +233,13 @@ const QUOTA_CODE = "quota_exceeded";
 /** Console's code for this account's daily cap, on a failed status (COMG-1063). */
 const DAILY_LIMIT_CODE = "upload_daily_funding_limit";
 
-const CONDITION_BY_CODE: Record<string, UploadFailureCondition> = {
-  [QUOTA_CODE]: "storage_cap",
-  [DAILY_LIMIT_CODE]: "daily_limit",
-  rate_limited: "transient",
-};
+// A Map, not an object literal: the key is Console's code, and a lookup for one like
+// `constructor` would resolve through Object.prototype (see uploadFailure.ts).
+const CONDITION_BY_CODE = new Map<string, UploadFailureCondition>([
+  [QUOTA_CODE, "storage_cap"],
+  [DAILY_LIMIT_CODE, "daily_limit"],
+  ["rate_limited", "transient"],
+]);
 
 export interface Classified {
   /**
@@ -253,7 +255,7 @@ export interface Classified {
 }
 
 const withCondition = (code: string, message: string, retryAt?: string): BulkRowError => {
-  const condition = CONDITION_BY_CODE[code];
+  const condition = CONDITION_BY_CODE.get(code);
   return {
     code,
     message,
