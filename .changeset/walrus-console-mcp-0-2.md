@@ -20,5 +20,7 @@ confirmation.
 
 `upload_files` uploads up to 100 local files into one folder in one call, and
 `upload_dir` uploads a directory, optionally mirroring its subdirectories as
-subfolders. Each returns one result row per file, and both wait and retry when
-Console rate-limits the upload.
+subfolders. Each returns a result row for every file it sent or refused, and
+`next` calls for any it did not send. Both wait out Console's rate limit when
+its `Retry-After` ends within the call's time budget, and otherwise stop with
+`rate_limited`.
