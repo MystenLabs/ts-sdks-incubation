@@ -1393,6 +1393,8 @@ export const uploadDirectory = Effect.fn("bulkUpload.uploadDirectory")(function*
     );
     if (created._tag === "Right") {
       siblings.push({ id: created.right.id, name: created.right.name });
+      // Just made, so it has no subfolders yet; one raced in is caught by the conflict re-read.
+      listed.set(created.right.id, []);
       return { id: created.right.id, state: "created" as const };
     }
     // A conflict is either a file holding the name or a subfolder made since
