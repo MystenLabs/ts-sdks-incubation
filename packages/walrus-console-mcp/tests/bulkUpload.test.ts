@@ -1590,15 +1590,10 @@ describe("upload_dir", () => {
   });
 });
 
-/**
- * clud-bot round 4 on PR #78 (review 6152027053): failing reproductions, so the
- * fixes land on top and turn them green.
- */
-describe("round-4 repros", () => {
-  // R1: a file set aside for `next` is set aside before its path is resolved and
-  // checked against the call's seen set, so `[a, b, a]` cut after `a` hands `a`
-  // back, and following `next` stores it twice.
-  it("R1 budget: a path listed twice and cut by the time budget is stored once after next", async () => {
+describe("a file named twice, an accepted upload without an id, and folder listing", () => {
+  // A file set aside for `next` is checked against the call's seen set, so `[a, b, a]`
+  // cut after `a` does not hand `a` back and following `next` stores it once.
+  it("a path listed twice and cut by the time budget is stored once after next", async () => {
     const clock = testClock();
     let first = true;
     const stub = makeConsole({
@@ -1622,7 +1617,7 @@ describe("round-4 repros", () => {
     expect(stub.uploads.filter((u) => u.name === "a.txt")).toHaveLength(1);
   });
 
-  it("R1 503: a path listed twice, cut by a 503 on the file between, is stored once after next", async () => {
+  it("a path listed twice, cut by a 503 on the file between, is stored once after next", async () => {
     const stub = makeConsole({
       failUpload: { "b.txt": () => new ConsoleApiError({ message: "HTTP 503", status: 503 }) },
     });
@@ -1638,8 +1633,8 @@ describe("round-4 repros", () => {
     expect(stub.uploads.filter((u) => u.name === "a.txt")).toHaveLength(1);
   });
 
-  // R2: duplicates are keyed by resolved path, and two hard links have two.
-  it("R2: two hard links to one file in one upload_dir call are stored once", async () => {
+  // Duplicates are keyed by file identity as well as resolved path, so two hard links are one.
+  it("two hard links to one file in one upload_dir call are stored once", async () => {
     const stub = makeConsole();
     await write("dir/one.txt", "same bytes");
     await fs.link(at("dir", "one.txt"), at("dir", "two.txt"));
@@ -1649,10 +1644,9 @@ describe("round-4 repros", () => {
     expect(stub.uploads).toHaveLength(1);
   });
 
-  // R3: a 202 whose body names no file is an accepted upload. Its row should be
-  // the "may be stored, do not send again" row an unanswered upload gets, not a
-  // plain failure with code http_202.
-  it("R3: an accepted upload with no readable file id gets the unanswered upload's row", async () => {
+  // A 202 whose body names no file is an accepted upload. Its row is the "may be stored,
+  // do not send again" row an unanswered upload gets, not a plain http_202 failure.
+  it("an accepted upload with no readable file id gets the unanswered upload's row", async () => {
     const realError = await acceptedWithoutReceipt();
     const rowFor = async (error: unknown) => {
       const stub = makeConsole({ failUpload: { "b.txt": () => error } });
@@ -1668,23 +1662,20 @@ describe("round-4 repros", () => {
     const unanswered = await rowFor(
       new ConsoleApiError({ message: "Multipart upload failed", noAnswer: true }),
     );
-    console.info(`[R3] 202 without id: ${JSON.stringify(accepted)}`);
-    console.info(`[R3] no answer:      ${JSON.stringify(unanswered)}`);
 
     expect(unanswered?.error?.code).toBe("upload_unconfirmed");
     expect(accepted?.error?.code).toBe(unanswered?.error?.code);
   });
 
-  // R8: a folder this call just created has no subfolders, yet it is listed
-  // before its own subdirectories are mirrored.
-  it("R8: a fresh three-level tree lists only the destination, not the folders it just made", async () => {
+  // A folder this call just created has no subfolders, so it is not listed before its own
+  // subdirectories are mirrored.
+  it("a fresh three-level tree lists only the destination, not the folders it just made", async () => {
     const stub = makeConsole();
     await write("tree/l1/l2/l3/deep.txt");
 
     await run(uploadDirectory(dir("tree"), deps()), stub.layer);
 
     expect(stub.creates.map((c) => c.name)).toEqual(["l1", "l2", "l3"]);
-    console.info(`[R8] child-folder lists: ${stub.lists()}`);
     expect(stub.lists()).toBe(1);
   });
 });

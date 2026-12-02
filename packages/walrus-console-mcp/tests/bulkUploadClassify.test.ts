@@ -193,15 +193,12 @@ describe("classifyUploadFailure", () => {
     expect(classifyUploadFailure(api("quota_exceeded", 422)).error.condition).toBe("storage_cap");
   });
 
-  // R9 (clud-bot round 4): CONDITION_BY_CODE is an object literal keyed by
-  // Console's code, so a code naming an Object.prototype member resolves to it.
+  // CONDITION_BY_CODE is keyed by Console's code, so a code naming an Object.prototype
+  // member must not resolve to that member.
   it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])(
-    "R9: gives no condition to a code Console might send that names %s",
+    "gives no condition to a code Console might send that names %s",
     (code) => {
       const { error } = classifyUploadFailure(api(code, 400));
-      console.info(
-        `[R9] ${code}: condition=${String(error.condition)} row=${JSON.stringify(error)}`,
-      );
       expect(error.condition).toBeUndefined();
     },
   );
