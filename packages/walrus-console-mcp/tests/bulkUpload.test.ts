@@ -1644,6 +1644,32 @@ describe("a file named twice, an accepted upload without an id, and folder listi
     expect(stub.uploads).toHaveLength(1);
   });
 
+  it("names the first of two hard links on the second's row, and does not claim it was stored", async () => {
+    const stub = makeConsole({
+      failUpload: {
+        "one.txt": () =>
+          new PayloadTooLargeError({ message: "Payload too large.", fileName: "one.txt" }),
+      },
+    });
+    const one = await write("one.txt", "same bytes");
+    const two = at("two.txt");
+    await fs.link(one, two);
+
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: [one, two] }, deps()),
+      stub.layer,
+    );
+
+    expect(stub.uploads).toHaveLength(0);
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      [one, "failed"],
+      [two, "skipped"],
+    ]);
+    const message = result.files[1]?.error?.message ?? "";
+    expect(message).toContain(one);
+    expect(message).not.toMatch(/uploaded/);
+  });
+
   // A 202 whose body names no file is an accepted upload. Its row is the "may be stored,
   // do not send again" row an unanswered upload gets, not a plain http_202 failure.
   it("an accepted upload with no readable file id gets the unanswered upload's row", async () => {

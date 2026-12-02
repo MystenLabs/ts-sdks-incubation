@@ -424,8 +424,11 @@ interface Batch {
    * account's whole daily limit (a daily limit with no resume time).
    */
   fundingCeiling: number | undefined;
-  /** Real paths and file identities sent, refused or set aside in this call. */
-  readonly seen: Set<string>;
+  /**
+   * Real paths and file identities sent, refused or set aside in this call, to
+   * the row path of the first file that had them.
+   */
+  readonly seen: Map<string, string>;
   readonly rows: BulkFileRow[];
   /** Files queued in this call, newest last, for the status reads. */
   readonly queued: { fileId: string; row: number; size: number; settled: boolean }[];
@@ -471,7 +474,7 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
     stopped: undefined,
     quotaCeiling: undefined,
     fundingCeiling: undefined,
-    seen: new Set(),
+    seen: new Map(),
     rows: [],
     queued: [],
     lastProbe: undefined,
@@ -627,15 +630,24 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   const { localPath, shownAs, storeAs } = file;
   const sending = b.stopped === undefined && !budgetSpent(b);
   if (sending && b.work > 0) yield* probe(b);
-  const duplicate = (resolved: string, outcome: string) => {
+  /** Skips the file when a key is taken; otherwise takes them all for it. */
+  const duplicateOf = (keys: readonly string[]) => {
+    const first = keys.map((key) => b.seen.get(key)).find((p) => p !== undefined);
+    if (first === undefined) {
+      for (const key of keys) b.seen.set(key, shownAs);
+      return false;
+    }
+    // The first may have failed, or be set aside for `next`: its row or `next`
+    // says what became of it.
     b.rows.push({
       path: shownAs,
       state: "skipped",
       error: {
         code: "duplicate_path",
-        message: `The same file as an earlier path in this call (${resolved}); ${outcome}.`,
+        message: `The same file as ${first}, earlier in this call; not sent again.`,
       },
     });
+    return true;
   };
   if (!sending || b.stopped !== undefined) {
     // A file this call already sent, refused or set aside is not set aside
@@ -648,8 +660,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       );
       const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
       const keys = identity === undefined ? [resolved.right] : [resolved.right, identity];
-      if (keys.some((key) => b.seen.has(key))) return duplicate(resolved.right, "not sent again");
-      for (const key of keys) b.seen.add(key);
+      if (duplicateOf(keys)) return;
     }
     return pend(b, file, folderId);
   }
@@ -672,8 +683,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       message: `${resolved.right} lies under a name upload_dir leaves out (${leftOut}). Not uploaded.`,
     });
   }
-  if (b.seen.has(resolved.right)) return duplicate(resolved.right, "uploaded once");
-  b.seen.add(resolved.right);
+  if (duplicateOf([resolved.right])) return;
   // The sandbox resolves a path whose file does not exist yet (it serves the
   // download side too), so ask the filesystem before the upload spends a
   // request on the bucket's policy. The read itself still checks again.
@@ -690,10 +700,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     });
   }
   const identity = fileIdentity(stat.right);
-  if (identity !== undefined) {
-    if (b.seen.has(identity)) return duplicate(resolved.right, "uploaded once");
-    b.seen.add(identity);
-  }
+  if (identity !== undefined && duplicateOf([identity])) return;
   const size = Number(stat.right.size);
   if (b.quotaCeiling !== undefined && size >= b.quotaCeiling) {
     return fail(
