@@ -13,7 +13,7 @@ import { BucketId, FileId, FolderId } from "../../src/console/types";
 import { FIXTURE_OWNER, verifiedBucket } from "../verifiedBucket";
 
 /**
- * COMG-1088 test harness: the real `ConsoleStorageService` over a stub Console,
+ * Test harness: the real `ConsoleStorageService` over a stub Console,
  * and a Seal stub that passes bytes through.
  *
  * The stub applies Console's naming rules as they are on `main` today

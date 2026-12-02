@@ -24,7 +24,7 @@ import { folderNameProblem } from "./folderSchemas";
 import { type BucketId, FileId, FolderId } from "./types";
 
 /**
- * COMG-1088: `upload_files` (a list of paths into one folder) and `upload_dir`
+ * `upload_files` (a list of paths into one folder) and `upload_dir`
  * (a directory, optionally mirrored into subfolders), one tool call each.
  *
  * Every file still goes through `uploadFileToBucket`, so each keeps the single
@@ -93,7 +93,7 @@ const SYSTEM_ENTRY_NAMES: ReadonlySet<string> = new Set([
 export interface BulkRowError {
   readonly code: string;
   readonly message: string;
-  /** What to do about it, for the upload-failure conditions (COMG-1063). */
+  /** What to do about it, for the upload-failure conditions. */
   readonly condition?: UploadFailureCondition;
   readonly retryAt?: string;
   /** The sentence get_file_status gives for the same failure. */
@@ -230,7 +230,7 @@ const MAX_RATE_LIMIT_WAITS = 3;
 
 /** Console's code for a full space at accept (PlanLimitError, HTTP 422). */
 const QUOTA_CODE = "quota_exceeded";
-/** Console's code for this account's daily cap, on a failed status (COMG-1063). */
+/** Console's code for this account's daily cap, on a failed status. */
 const DAILY_LIMIT_CODE = "upload_daily_funding_limit";
 
 // A Map, not an object literal: the key is Console's code, and a lookup for one like

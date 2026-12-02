@@ -15,7 +15,7 @@ import {
 import { transportError } from "./helpers/bulkUploadHarness";
 
 /**
- * COMG-1088: which upload failures stop a batch. A refusal every later file
+ * Which upload failures stop a batch. A refusal every later file
  * would get too (the account, the key, the bucket, Console itself) stops it;
  * one about this file alone fails its row and the batch goes on; a full space
  * holds back files as large or larger than the one refused.
@@ -109,7 +109,7 @@ describe("classifyUploadFailure", () => {
     expect(classified.error.code).toBe(code);
   });
 
-  it("carries the resume time and the COMG-1063 condition on a daily limit", () => {
+  it("carries the resume time and the daily_limit condition on a daily limit", () => {
     const { error } = classifyUploadFailure(
       new UploadsPausedError({
         message: "paused",

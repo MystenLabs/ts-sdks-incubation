@@ -23,7 +23,7 @@ import {
 } from "./helpers/bulkUploadHarness";
 
 /**
- * COMG-1088: `upload_dir` and links to files, on every platform. A file link
+ * `upload_dir` and links to files, on every platform. A file link
  * needs Developer Mode on Windows, so the directory listing reports each entry
  * of `links` (link path → target path) as a symbolic link, and `stat` and
  * `realpath` follow it as they would a real one. bulkUpload.test.ts runs the

@@ -9,7 +9,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { STARTUP_CHECK_IN, dropStartupCheckIn } from "./helpers/startupCheckIn";
 
-// COMG-1088: the REAL registered `upload_files` / `upload_dir` handlers over stdio
+// The REAL registered `upload_files` / `upload_dir` handlers over stdio
 // (bin/console-mcp.ts starts the server when imported), against a loopback Console
 // stand-in that records each request. The engine has its own tests
 // (bulkUpload.test.ts); these check what the handlers pass it: the path sandbox,

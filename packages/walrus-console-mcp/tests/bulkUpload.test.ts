@@ -40,7 +40,7 @@ import {
 import { FIXTURE_OWNER, derivedPolicy } from "./verifiedBucket";
 
 /**
- * COMG-1088: `upload_files` and `upload_dir` over the real
+ * `upload_files` and `upload_dir` over the real
  * `ConsoleStorageService.uploadFileToBucket` and `getFileStatus`, with Console
  * and Seal stubbed. The stub applies Console's naming rule as it is on `main`
  * today (a file name is unique across the bucket), so suffixes are checked

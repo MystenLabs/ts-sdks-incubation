@@ -394,7 +394,7 @@ describe("upload_file returns as soon as the upload is accepted (COMG-1019)", ()
         "Timed out after 4 minutes accepting this upload",
       );
       // The bytes may have reached Console: a bulk upload must not hand the
-      // file back for a second copy (COMG-1088).
+      // file back for a second copy.
       expect((result.left as ConsoleApiError).noAnswer).toBe(true);
     }
   });
