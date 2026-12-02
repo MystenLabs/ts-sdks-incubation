@@ -1,3 +1,4 @@
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1697,3 +1698,37 @@ async function acceptedWithoutReceipt(): Promise<unknown> {
     globalThis.fetch = original;
   }
 }
+
+describe("upload_dir and a directory swapped during the call", () => {
+  // The walk leaves hidden and credential names out; a directory swapped for a
+  // link to one after the walk must not carry its files out under the old name.
+  it("refuses a walked file that now resolves under a hidden name, on its own row", async (ctx) => {
+    await write("ws/a.txt");
+    await write("ws/sub/config", "plain");
+    await write("ws/.git/config", "secret");
+    let swapped: Error | undefined;
+    let done = false;
+    const stub = makeConsole({
+      onUpload: () => {
+        if (done) return;
+        done = true;
+        try {
+          fsSync.renameSync(at("ws", "sub"), at("ws-sub-moved"));
+          fsSync.symlinkSync(at("ws", ".git"), at("ws", "sub"), "dir");
+        } catch (error) {
+          swapped = error as Error;
+        }
+      },
+    });
+
+    const result = await run(uploadDirectory(dir("ws"), deps()), stub.layer);
+    if ((swapped as NodeJS.ErrnoException | undefined)?.code === "EPERM") return ctx.skip();
+    expect(swapped).toBeUndefined();
+
+    expect(stub.uploads.map((u) => u.name)).toEqual(["a.txt"]);
+    expect(result.files.find((r) => r.path === "sub/config")).toMatchObject({
+      state: "failed",
+      error: { code: "local_path" },
+    });
+  });
+});

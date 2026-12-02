@@ -452,6 +452,11 @@ interface Outgoing {
   readonly storeAs: string | undefined;
   /** Set when `next` must pass `storeAs` on: its own name would give another. */
   readonly keepName: boolean;
+  /**
+   * upload_dir's directory: the walk's name rules apply again to the file as
+   * resolved for sending, below it.
+   */
+  readonly walkRoot?: string;
 }
 
 const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: BulkDeps): Batch => {
@@ -663,6 +668,16 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   const resolved = yield* Effect.either(b.deps.resolvePath(localPath));
   if (resolved._tag === "Left") {
     return fail({ code: "local_path", message: resolved.left.message });
+  }
+  // A directory swapped for a link after the walk (to .git, say) must not
+  // carry out what the walk left out.
+  const leftOut =
+    file.walkRoot !== undefined ? excludedTarget(file.walkRoot, resolved.right) : undefined;
+  if (leftOut !== undefined) {
+    return fail({
+      code: "local_path",
+      message: `${resolved.right} lies under a name upload_dir leaves out (${leftOut}). Not uploaded.`,
+    });
   }
   if (b.seen.has(resolved.right)) return duplicate(resolved.right, "uploaded once");
   b.seen.add(resolved.right);
@@ -1298,6 +1313,7 @@ export const uploadDirectory = Effect.fn("bulkUpload.uploadDirectory")(function*
             shownAs: shown(file.localPath),
             storeAs: file.name,
             keepName: file.linked,
+            walkRoot: dir,
           },
           folderId,
         );
