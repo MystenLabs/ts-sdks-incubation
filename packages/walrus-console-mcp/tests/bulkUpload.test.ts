@@ -1617,6 +1617,51 @@ describe("a file named twice, an accepted upload without an id, and folder listi
     expect(stub.uploads.filter((u) => u.name === "a.txt")).toHaveLength(1);
   });
 
+  it("a relative path listed twice and cut by the time budget is stored once after next", async () => {
+    const clock = testClock();
+    const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
+    await write("a.txt");
+    await write("b.txt");
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: ["a.txt", "b.txt", "a.txt"] },
+        deps({ now: clock.now }),
+      ),
+      stub.layer,
+    );
+    for (const call of result.next ?? []) {
+      await sendAsGiven(call, stub.layer, { now: clock.now });
+    }
+
+    expect(stub.uploads.filter((u) => u.name === "a.txt")).toHaveLength(1);
+  });
+
+  it("asks the sandbox only for the files it sends, not for each one set aside", async () => {
+    const clock = testClock();
+    const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
+    await Promise.all(
+      Array.from({ length: 30 }, (_, i) => write(`many/f${String(i).padStart(2, "0")}.txt`)),
+    );
+    const sandbox = deps({ now: clock.now });
+    let resolves = 0;
+
+    const result = await run(
+      uploadDirectory(dir("many"), {
+        ...sandbox,
+        resolvePath: (p) => {
+          resolves += 1;
+          return sandbox.resolvePath(p);
+        },
+      }),
+      stub.layer,
+    );
+
+    expect(result.summary).toMatchObject({ queued: 1, notSent: 29 });
+    // The directory, and the one file sent.
+    expect(resolves).toBe(2);
+  });
+
   it("a path listed twice, cut by a 503 on the file between, is stored once after next", async () => {
     const stub = makeConsole({
       failUpload: { "b.txt": () => new ConsoleApiError({ message: "HTTP 503", status: 503 }) },

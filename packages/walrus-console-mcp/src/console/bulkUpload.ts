@@ -653,7 +653,14 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     // A file this call already sent, refused or set aside is not set aside
     // again, so sending `next` does not store it twice. One that cannot be
     // resolved or read here goes to `next` as before, which refuses it there.
-    const resolved = yield* Effect.either(b.deps.resolvePath(localPath));
+    // Telling files apart needs no containment check, so an absolute path skips
+    // the sandbox and its roots/list request; a relative one resolves against
+    // the allowed folders, so only the sandbox can resolve it.
+    const resolved = yield* Effect.either<string, Error, never>(
+      path.isAbsolute(localPath)
+        ? Effect.tryPromise(() => fs.realpath(localPath))
+        : b.deps.resolvePath(localPath),
+    );
     if (resolved._tag === "Right") {
       const stat = yield* Effect.either(
         Effect.tryPromise(() => fs.stat(resolved.right, { bigint: true })),
