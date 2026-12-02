@@ -611,6 +611,15 @@ describe("allowedDirChoices", () => {
 });
 
 describe("stepAllowedDirs", () => {
+  beforeEach(() => {
+    vi.stubEnv("XDG_CONFIG_HOME", tmpDir);
+    vi.stubEnv("APPDATA", tmpDir);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("requires a fresh review if the saved folder list changes while the scope prompt is open", async () => {
     const first = fs.mkdtempSync(path.join(tmpDir, "first-"));
     const second = fs.mkdtempSync(path.join(tmpDir, "second-"));
