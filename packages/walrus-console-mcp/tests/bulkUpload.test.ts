@@ -1085,6 +1085,31 @@ describe("upload_dir", () => {
     expect(result.skippedEntries).toEqual([{ path: "linked", reason: "symlinked_directory" }]);
   });
 
+  it("refuses a walked link to a file outside the allowed folders, on its own row", async (ctx) => {
+    const stub = makeConsole();
+    await write("dir/plain.txt");
+    const outsideDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bulk-outside-")));
+    try {
+      await fs.writeFile(path.join(outsideDir, "secret.txt"), "s");
+      try {
+        await fs.symlink(path.join(outsideDir, "secret.txt"), at("dir", "leak.txt"), "file");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EPERM") return ctx.skip();
+        throw error;
+      }
+
+      const result = await run(uploadDirectory(dir("dir"), deps()), stub.layer);
+
+      expect(stub.uploads.map((u) => u.name)).toEqual(["plain.txt"]);
+      expect(result.files.find((r) => r.path === "leak.txt")).toMatchObject({
+        state: "failed",
+        error: { code: "local_path" },
+      });
+    } finally {
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
   it("stores a linked file under the link's own name, and its target only once", async (ctx) => {
     const stub = makeConsole();
     await write("dir/real.txt");
