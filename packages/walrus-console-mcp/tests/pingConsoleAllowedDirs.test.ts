@@ -766,6 +766,9 @@ describe("ping_console reports the folders the sandbox actually uses", () => {
         {
           env: {
             PATH: process.env["PATH"] ?? "",
+            // The child must see the same home as the argument above.
+            HOME: os.homedir(),
+            USERPROFILE: os.homedir(),
             XDG_CONFIG_HOME: configHome,
             APPDATA: configHome,
           },
