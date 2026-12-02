@@ -110,7 +110,7 @@ const EXT_MIME: Record<string, string> = {
 
 export function contentTypeFromName(fileName: string): string {
   const ext = fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase();
-  return EXT_MIME[ext] ?? "application/octet-stream";
+  return (Object.hasOwn(EXT_MIME, ext) ? EXT_MIME[ext] : undefined) ?? "application/octet-stream";
 }
 
 export interface CreateBucketReserveResponse {
