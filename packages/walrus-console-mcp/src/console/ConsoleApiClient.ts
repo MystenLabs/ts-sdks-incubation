@@ -439,7 +439,38 @@ const consoleErrorFields = z.object({
 });
 const consoleErrorBody = consoleErrorFields.extend({
   error: z.union([z.string(), consoleErrorFields]).optional().catch(undefined),
+  // Sent with plan_limit_exceeded: which cap was hit, and its value.
+  limit: z.string().optional().catch(undefined),
+  limit_value: z.number().int().nonnegative().optional().catch(undefined),
 });
+
+/**
+ * Console's plan_limit_exceeded body carries no text, so without this the
+ * agent sees only "HTTP 422". `limitValue` is in the unit of `limit` (bytes for
+ * storage), so storage does not show it.
+ */
+function planLimitMessage(limit: string | undefined, limitValue: number | undefined): string {
+  const cap = (unit: string) => (limitValue !== undefined ? ` of ${limitValue} ${unit}` : "");
+  switch (limit) {
+    case "buckets":
+      return (
+        `This plan's bucket limit${cap("buckets")} is reached. Delete a bucket or upgrade the ` +
+        "plan in Console, then try again."
+      );
+    case "users":
+      return (
+        `This plan's member limit${cap("members")} is reached. Remove a member or upgrade the ` +
+        "plan in Console, then try again."
+      );
+    case "storage":
+      return (
+        "This plan's storage limit is reached. Delete files or upgrade the plan in Console, " +
+        "then try again."
+      );
+    default:
+      return "A limit of this plan is reached. Upgrade the plan in Console, then try again.";
+  }
+}
 const errorBucketId = z.object({ bucket_id: z.string().min(1).max(128) });
 const optionalCount = z.number().int().optional().catch(undefined);
 const folderErrorCounts = z.object({
@@ -484,10 +515,14 @@ export function parseConsoleErrorBody(body: unknown): {
 } {
   const parsed = consoleErrorBody.safeParse(body);
   if (!parsed.success) return { code: undefined, message: undefined };
-  const { code, message, error } = parsed.data;
+  const { message, error, limit, limit_value } = parsed.data;
+  const code = parsed.data.code ?? (error && typeof error === "object" ? error.code : undefined);
+  const sent = (typeof error === "string" ? error : error?.message) ?? message;
   return {
-    code: code ?? (error && typeof error === "object" ? error.code : undefined),
-    message: clampErrorMessage((typeof error === "string" ? error : error?.message) ?? message),
+    code,
+    message: clampErrorMessage(
+      sent ?? (code === "plan_limit_exceeded" ? planLimitMessage(limit, limit_value) : undefined),
+    ),
   };
 }
 
