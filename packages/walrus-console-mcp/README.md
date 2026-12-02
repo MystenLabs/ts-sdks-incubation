@@ -345,8 +345,8 @@ folders are checked. A link to a file is uploaded
 under the link's own name, and a file reached twice in one call is uploaded once, `next`
 included. A subdirectory handed back as an `upload_dir` call can still upload it again: for
 example, a link sent before the budget ran out, and its target in a subdirectory not reached. A
-subdirectory whose subfolder cannot be made (a name Console refuses or one with a directional or
-control character, a file holding the name, the folder limit) is
+subdirectory whose subfolder cannot be made (a name Console refuses or one with a directional,
+control or invisible format character, a file holding the name, the folder limit) is
 reported in `folders` with `filesNotUploaded`, and not renamed; its files never go to another
 folder. Below a name Console refuses, the tree is still read to count those files (under the
 10,000-entry limit, not the file and subdirectory limits), and hidden or skipped entries there are

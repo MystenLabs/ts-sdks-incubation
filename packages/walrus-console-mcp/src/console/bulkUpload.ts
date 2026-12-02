@@ -1034,13 +1034,13 @@ interface WalkedDir {
 
 /**
  * Why a local directory's name is not mirrored as a Console folder: Console's
- * rules, and also no directional or control character (U+202E, U+0085, ...),
- * which would let a folder name read as something it is not.
+ * rules, and also no directional, control or invisible format character (U+202E,
+ * U+0085, U+200B, ...), which would let a folder name read as something it is not.
  */
 const mirrorNameProblem = (name: string): string | undefined =>
   folderNameProblem(name) ??
-  (/[\p{Bidi_Control}\p{Cc}]/u.test(name)
-    ? "Name contains a directional or control character."
+  (/[\p{Bidi_Control}\p{Cc}\p{Cf}]/u.test(name)
+    ? "Name contains a directional, control or invisible format character."
     : undefined);
 
 const compareNames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

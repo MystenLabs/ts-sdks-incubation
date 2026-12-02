@@ -973,9 +973,9 @@ server.registerTool(
       "any letter case, so running it again makes no duplicate subfolders (the files upload " +
       "again, with a ` (n)` suffix). Without it, subdirectories are skipped and listed in " +
       "skippedEntries. Files never go to another folder: a subdirectory whose subfolder cannot be " +
-      "made (a name Console refuses or one with a directional or control character, a file " +
-      "holding the name, the folder limit) is reported in " +
-      "`folders` with filesNotUploaded, and not renamed. Hidden entries (a name starting with a " +
+      "made (a name Console refuses or one with a directional, control or invisible format " +
+      "character, a file holding the name, the folder limit) is reported in `folders` with " +
+      "filesNotUploaded, and not renamed. Hidden entries (a name starting with a " +
       "dot, such as .env or .git), credential names (id_rsa, ...), system files (desktop.ini, " +
       "Thumbs.db), links to any of those (judged by where the link points below the directory), " +
       "links to directories and subdirectories it cannot read are skipped and listed. A file " +

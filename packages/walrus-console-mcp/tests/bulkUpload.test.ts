@@ -1933,6 +1933,7 @@ describe("upload_dir and directory names that hide their text", () => {
   it.each([
     ["RIGHT-TO-LEFT OVERRIDE", "‮"],
     ["NEXT LINE (C1)", "\u0085"],
+    ["ZERO WIDTH SPACE", "\u200B"],
   ])("does not mirror a directory named with %s; its files get a refused row", async (_, char) => {
     const stub = makeConsole();
     await write("tree/plain.txt");
