@@ -831,6 +831,20 @@ export class ConsoleApiClient extends Effect.Service<ConsoleApiClient>()("Consol
       HttpClient.mapRequest(HttpClientRequest.acceptJson),
     );
 
+    /**
+     * A 429's Retry-After, in whole seconds. Console's rate limits (per API key on
+     * every request, and per key on uploads) send it. An absent or malformed
+     * header stays absent: Number(null) is 0, which would read as "retry now".
+     * So does one too long to be an exact integer, which no time can follow.
+     */
+    const retryAfterOf = (status: number, header: string | null | undefined) => {
+      if (status !== 429 || typeof header !== "string" || !/^\d+$/.test(header.trim())) {
+        return undefined;
+      }
+      const seconds = Number(header.trim());
+      return Number.isSafeInteger(seconds) ? seconds : undefined;
+    };
+
     const handleError = (res: HttpClientResponse.HttpClientResponse) =>
       Effect.gen(function* () {
         // Bound the body BEFORE decoding it: `res.json` buffers the whole thing,
@@ -907,6 +921,7 @@ export class ConsoleApiClient extends Effect.Service<ConsoleApiClient>()("Consol
         const counts = folderErrorCounts.safeParse(body).data;
         const fileCount = counts?.file_count ?? counts?.fileCount;
         const folderCount = counts?.folder_count ?? counts?.folderCount;
+        const retryAfterSeconds = retryAfterOf(res.status, res.headers["retry-after"]);
         return yield* Effect.fail(
           new ConsoleApiError({
             message: String(message),
@@ -915,6 +930,7 @@ export class ConsoleApiClient extends Effect.Service<ConsoleApiClient>()("Consol
             ...(bucket.success ? { bucketId: bucket.data.bucket_id } : {}),
             ...(fileCount !== undefined ? { fileCount } : {}),
             ...(folderCount !== undefined ? { folderCount } : {}),
+            ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
           }),
         );
       });
@@ -970,12 +986,17 @@ export class ConsoleApiClient extends Effect.Service<ConsoleApiClient>()("Consol
             }),
           );
         }
+        const retryAfterSeconds = retryAfterOf(
+          response.status,
+          response.headers.get("retry-after"),
+        );
         return yield* Effect.fail(
           new ConsoleApiError({
             // The parsed message, never the raw body.
             message: `Upload failed with status ${response.status}${message !== undefined ? `: ${message}` : ""}`,
             ...(code !== undefined ? { code } : {}),
             status: response.status,
+            ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
           }),
         );
       });
@@ -1242,10 +1263,12 @@ export class ConsoleApiClient extends Effect.Service<ConsoleApiClient>()("Consol
             body: form,
             signal,
           }),
+        // A refused redirect is an answer: nothing was accepted at this URL. Any
+        // other rejection may come after the bytes reached Console.
         catch: (err) =>
           err instanceof UnapprovedRedirectError
             ? new ConsoleApiError({ message: err.message })
-            : new ConsoleApiError({ message: "Multipart upload failed" }),
+            : new ConsoleApiError({ message: "Multipart upload failed", noAnswer: true }),
       });
 
       if (response.status !== 202) {

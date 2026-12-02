@@ -17,3 +17,8 @@ List, create, rename, move, and delete subfolders in Console buckets. Upload and
 list files in a specific folder, or move files between folders in the same
 bucket without re-encrypting them. Recursive folder deletion requires explicit
 confirmation.
+
+`upload_files` uploads up to 100 local files into one folder in one call, and
+`upload_dir` uploads a directory, optionally mirroring its subdirectories as
+subfolders. Each returns one result row per file, and both wait and retry when
+Console rate-limits the upload.

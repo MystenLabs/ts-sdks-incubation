@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsoleConfigTag } from "../src/config";
 import { ConsoleApiClient } from "../src/console/ConsoleApiClient";
 import type { BucketId } from "../src/console/types";
+import { UnapprovedRedirectError } from "../src/safeFetch";
 
 // COMG-602 — upload rejection surface.
 //
@@ -178,6 +179,19 @@ describe("uploadBucketFile — other failures stay in ConsoleApiError", () => {
     // from server-side rejections by the absent `status` field + generic tag.
     expect((err as { status?: number }).status).toBeUndefined();
     expect(err.message).toMatch(/upload failed/i);
+    // The request may have reached Console before the connection dropped.
+    expect((err as { noAnswer?: boolean }).noAnswer).toBe(true);
+  });
+
+  it("does not mark a refused redirect as unanswered: Console did answer", async () => {
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(
+      new UnapprovedRedirectError("https://elsewhere.example/upload"),
+    );
+
+    const err = (await runUpload("ok.txt")) as { _tag: string; message: string };
+    expect(err._tag).toBe("ConsoleApiError");
+    expect(err.message).toMatch(/unapproved host/);
+    expect((err as { noAnswer?: boolean }).noAnswer).toBeUndefined();
   });
 });
 
@@ -384,5 +398,36 @@ describe("uploadBucketFile clamps a JSON message on every error path", () => {
 
     const err = (await runUpload("ok.txt")) as { message: string };
     expect(err.message.length).toBeLessThanOrEqual(501 + "Upload failed with status 500: ".length);
+  });
+});
+
+describe("uploadBucketFile — rate limit (429)", () => {
+  // Console's per-key upload limit (BlobService.checkRateLimit) answers 429
+  // with Retry-After; a bulk upload waits that long instead of stopping.
+  it("carries Retry-After as retryAfterSeconds", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in 4 seconds." }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "4" },
+      }),
+    );
+
+    const err = (await runUpload("a.txt")) as {
+      _tag: string;
+      status?: number;
+      retryAfterSeconds?: number;
+    };
+    expect(err._tag).toBe("ConsoleApiError");
+    expect(err.status).toBe(429);
+    expect(err.retryAfterSeconds).toBe(4);
+  });
+
+  it("leaves retryAfterSeconds unset without the header, rather than reading it as 0", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      jsonResponse(429, { error: "Rate limit exceeded." }),
+    );
+
+    const err = (await runUpload("a.txt")) as { retryAfterSeconds?: number };
+    expect(err.retryAfterSeconds).toBeUndefined();
   });
 });

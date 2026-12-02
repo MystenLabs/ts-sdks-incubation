@@ -89,6 +89,16 @@ import {
 } from "../src/config";
 import { loadConfigFileOrEmpty } from "../src/configFile";
 import { enableRuntimeAttribution, setReportedClientName } from "../src/consoleClientHeader";
+import {
+  BULK_START_BUDGET_MS,
+  type BulkDeps,
+  MAX_DIR_FILES,
+  MAX_DIR_FOLDERS,
+  MAX_UPLOAD_FILES_PATHS,
+  STATUS_PROBE_INTERVAL_MS,
+  uploadDirectory,
+  uploadFilesInBulk,
+} from "../src/console/bulkUpload";
 import { ConsoleApiClient, LIST_SPACES_ENDPOINT } from "../src/console/ConsoleApiClient";
 import { ConsoleStorageService } from "../src/console/ConsoleStorageService";
 import {
@@ -339,7 +349,7 @@ server.registerTool(
                 operations_needing_service_key: SERVICE_KEY_OPERATIONS,
                 service_key_warning:
                   `CONSOLE_SERVICE_PRIVATE_KEY is not set: ${SERVICE_KEY_OPERATIONS.join(", ")} require it. ` +
-                  "upload_file may need it to verify the bucket policy.",
+                  "upload_file, upload_files and upload_dir may need it to verify the bucket policy.",
               }),
           hint: pingHint(check),
         };
@@ -809,6 +819,237 @@ server.registerTool(
             folderId !== undefined ? FolderId.make(folderId) : undefined,
           );
         }),
+        extra.signal,
+      );
+    },
+  ),
+);
+
+// COMG-1088. The path sandbox's resolver for every path a bulk call touches,
+// the same one upload_file uses; a refused path fails its own row only.
+const bulkDeps = (): BulkDeps => ({
+  resolvePath: (localPath) =>
+    Effect.tryPromise({
+      try: () => resolvePathWithinRoots(server.server, localPath, "Source"),
+      catch: (e) => (e instanceof Error ? e : new Error(String(e))),
+    }),
+});
+
+const BULK_ROWS_DESCRIPTION =
+  "Files upload one at a time, each as upload_file would. The result has a row for each file " +
+  "sent or refused: `queued` (accepted; poll get_file_status with its fileId until completed or " +
+  "failed, since a queued file can still fail there for a daily limit or a funding pause that " +
+  "closed after it was accepted), `failed` (that file only: a bad path, a file too large, a " +
+  "refused type, or a file at least as large as one a full space refused or as one that needs " +
+  "more funding than the account's whole daily limit, once the call has read that refusal, " +
+  "while smaller files are still tried; " +
+  "or upload_unconfirmed, which also stops the batch: no answer came back, so the file may be " +
+  "stored; check list_files before sending it again) or `skipped` (a file named twice). Files not sent are not rows: summary.notSent " +
+  "counts them and `next` holds the complete calls that send them. That happens when no upload " +
+  `or folder request may start any more (after ${BULK_START_BUDGET_MS / 1000} seconds, so the ` +
+  "call normally returns inside a client's request timeout) or when the batch stopped " +
+  "(`stopped`) at a refusal every later file would get too: this account's daily limit or a " +
+  "service-wide funding pause (read from the status of a queued file not yet settled, the " +
+  `newest and the oldest in turn, at most every ${STATUS_PROBE_INTERVAL_MS / 1000} seconds; ` +
+  "retryAt says when uploads resume), a refused key, an unusable bucket, Console busy, down or " +
+  "unreachable, or an unexpected error in this server (internal_error: the file or subfolder " +
+  "it hit is failed, not put in `next`). Console's per-key rate limits (on " +
+  "every request and on uploads) are waited out when their Retry-After ends inside that time; " +
+  "otherwise the call stops with rate_limited, and retryAt when Console sent a usable " +
+  "Retry-After. Send " +
+  "`next` as given, once `stopped` allows it; " +
+  "never call again for a `queued` file, since a second upload stores a second copy. A " +
+  "name Console finds taken (by a file, or by a subfolder of the destination) is stored with " +
+  "a ` (n)` suffix; the row's name and renamedFrom show it. A call the client cancelled or timed out may still have uploaded " +
+  "files: check list_files before calling again.";
+
+server.registerTool(
+  "upload_files",
+  {
+    title: "Upload & Encrypt Several Files",
+    description:
+      `Encrypts and uploads up to ${MAX_UPLOAD_FILES_PATHS} local files into one folder of a ` +
+      "bucket in a single call: the subfolder folderId, or the bucket's root when it is omitted. " +
+      `${BULK_ROWS_DESCRIPTION} A path listed twice is uploaded once. To mirror a directory ` +
+      "with its subdirectories, use upload_dir.",
+    inputSchema: {
+      bucketId: z
+        .string()
+        .describe("The bucket's id, from list_buckets, get_bucket, or create_bucket."),
+      folderId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional. The subfolder every file goes into, from list_folders or create_folder. It " +
+            "must belong to bucketId. Omit for the bucket's root.",
+        ),
+      localPaths: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(MAX_UPLOAD_FILES_PATHS)
+        .describe(
+          `Local files to upload, 1 to ${MAX_UPLOAD_FILES_PATHS}. Each must be inside a folder this ` +
+            "server may read; a relative path resolves against the first of them. Each file is " +
+            "stored under its own name (for a link, the target's, as upload_file does) unless " +
+            "names gives another.",
+        ),
+      names: z
+        .array(z.object({ localPath: z.string().min(1), name: z.string().min(1) }))
+        .max(MAX_UPLOAD_FILES_PATHS)
+        .optional()
+        .describe(
+          "Optional. Names to store some files under instead of their own, as upload_file's " +
+            "name does: each localPath exactly as written in localPaths. upload_dir's `next` " +
+            "uses it so a linked file keeps the link's name. A localPath not in localPaths is " +
+            "refused before any upload.",
+        ),
+      sealPolicyId: z
+        .string()
+        .optional()
+        .describe(
+          "Optional, as for upload_file: only for a bucket created by another key, to confirm its " +
+            "policy. A value that does not match the bucket's policy is refused.",
+        ),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  safeTool(
+    "upload_files",
+    async (
+      {
+        bucketId,
+        folderId,
+        localPaths,
+        names,
+        sealPolicyId,
+      }: {
+        bucketId: string;
+        folderId?: string | undefined;
+        localPaths: string[];
+        names?: { localPath: string; name: string }[] | undefined;
+        sealPolicyId?: string | undefined;
+      },
+      extra: ToolExtra,
+    ) => {
+      return await runPromise(
+        uploadFilesInBulk(
+          {
+            bucketId: BucketId.make(bucketId),
+            folderId: folderId !== undefined ? FolderId.make(folderId) : undefined,
+            sealPolicyId,
+            localPaths,
+            names,
+          },
+          bulkDeps(),
+        ),
+        extra.signal,
+      );
+    },
+  ),
+);
+
+server.registerTool(
+  "upload_dir",
+  {
+    title: "Upload & Encrypt a Directory",
+    description:
+      "Encrypts and uploads the files of a local directory into one folder of a bucket in a " +
+      "single call: the subfolder folderId, or the bucket's root when it is omitted. With " +
+      "asSubfolder: true the directory itself becomes a subfolder of that folder first. With " +
+      "recursive: true, each subdirectory becomes a subfolder of the same name, made just before " +
+      "its files go: created when missing, and reused when one of that name is already there in " +
+      "any letter case, so running it again makes no duplicate subfolders (the files upload " +
+      "again, with a ` (n)` suffix). Without it, subdirectories are skipped and listed in " +
+      "skippedEntries. Files never go to another folder: a subdirectory whose subfolder cannot be " +
+      "made (a name Console refuses, a file holding the name, the folder limit) is reported in " +
+      "`folders` with filesNotUploaded, and not renamed. Hidden entries (a name starting with a " +
+      "dot, such as .env or .git), credential names (id_rsa, ...), system files (desktop.ini, " +
+      "Thumbs.db), links to any of those (judged by where the link points below the directory), " +
+      "links to directories and subdirectories it cannot read are skipped and listed. " +
+      "A link to a file is uploaded under the link's own name, and a file reached twice in one " +
+      "call is uploaded once (across a call and its `next`, it can be uploaded again). Up to " +
+      `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
+      `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +
+      "reach comes back in `next` as an upload_dir call with asSubfolder and the same recursive; " +
+      "running this call again instead would upload the queued files a second time.",
+    inputSchema: {
+      bucketId: z
+        .string()
+        .describe("The bucket's id, from list_buckets, get_bucket, or create_bucket."),
+      folderId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional. The subfolder the directory's files go into, and its subdirectories go under. " +
+            "Omit for the bucket's root.",
+        ),
+      localPath: z
+        .string()
+        .min(1)
+        .describe(
+          "The local directory. Must be inside a folder this server may read; a relative path " +
+            "resolves against the first of them. Its contents are uploaded, not the directory " +
+            "itself (unless asSubfolder): its files land directly in the destination folder.",
+        ),
+      recursive: z
+        .boolean()
+        .optional()
+        .describe(
+          "Optional, default false. true mirrors every subdirectory as a subfolder of the same " +
+            "name, at every depth; false uploads only the directory's own files.",
+        ),
+      asSubfolder: z
+        .boolean()
+        .optional()
+        .describe(
+          "Optional, default false. true uploads the directory itself as a subfolder of the same " +
+            "name inside folderId (created, or reused in any letter case), not its contents " +
+            "directly into folderId. `next` uses it to hand back a subtree a call did not reach.",
+        ),
+      sealPolicyId: z
+        .string()
+        .optional()
+        .describe(
+          "Optional, as for upload_file: only for a bucket created by another key, to confirm its " +
+            "policy. A value that does not match the bucket's policy is refused.",
+        ),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  safeTool(
+    "upload_dir",
+    async (
+      {
+        bucketId,
+        folderId,
+        localPath,
+        recursive,
+        asSubfolder,
+        sealPolicyId,
+      }: {
+        bucketId: string;
+        folderId?: string | undefined;
+        localPath: string;
+        recursive?: boolean | undefined;
+        asSubfolder?: boolean | undefined;
+        sealPolicyId?: string | undefined;
+      },
+      extra: ToolExtra,
+    ) => {
+      return await runPromise(
+        uploadDirectory(
+          {
+            bucketId: BucketId.make(bucketId),
+            folderId: folderId !== undefined ? FolderId.make(folderId) : undefined,
+            sealPolicyId,
+            localPath,
+            recursive: recursive ?? false,
+            asSubfolder: asSubfolder ?? false,
+          },
+          bulkDeps(),
+        ),
         extra.signal,
       );
     },

@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = path.join(__dirname, "..");
 
-/** The 22 tools the MCP server is expected to register. */
+/** The 24 tools the MCP server is expected to register. */
 const EXPECTED_TOOLS = [
   "ping_console",
   "list_spaces",
@@ -23,6 +23,8 @@ const EXPECTED_TOOLS = [
   "create_bucket",
   "generate_api_key",
   "upload_file",
+  "upload_files",
+  "upload_dir",
   "download_file",
   "list_files",
   "get_file_status",
@@ -67,7 +69,7 @@ function manifestToolNames(): string[] {
 }
 
 describe("tool inventory", () => {
-  it("registers exactly the 22 documented tools", () => {
+  it("registers exactly the 24 documented tools", () => {
     expect([...registeredToolNames()].sort()).toEqual([...EXPECTED_TOOLS].sort());
   });
 

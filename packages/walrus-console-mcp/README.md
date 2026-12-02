@@ -229,6 +229,8 @@ The command is an absolute path, not `npx`. See
 | `create_bucket`          | Create a private encrypted bucket (needs a pinned owner address) | Write      |
 | `generate_api_key`       | Mint a scoped child working key (Key-Admin)                      | Write      |
 | `upload_file`            | Encrypt + upload a local file, optionally into a subfolder       | Write      |
+| `upload_files`           | Encrypt + upload up to 100 local files into one folder           | Write      |
+| `upload_dir`             | Encrypt + upload a directory; `recursive` mirrors subfolders     | Write      |
 | `download_file`          | Download + decrypt a file to disk                                | Read       |
 | `list_files`             | List files in a bucket or one subfolder (paged, with search)     | Read       |
 | `get_file_status`        | Check upload progress                                            | Read       |
@@ -269,6 +271,88 @@ pass these tool arguments using the bucket ID returned by `create_bucket` or `li
 The file must be inside an allowed folder. `name`, `description`, and `tags` are
 optional. After the upload is accepted, poll `get_file_status` with the returned
 `fileId` until processing reports `completed` or `failed`.
+
+### Uploading several files or a directory
+
+`upload_files` takes `localPaths` (up to 100) and an optional `folderId`, and uploads each file
+into that folder, or into the bucket's root. Each file keeps its own name unless the optional
+`names` (`{ "localPath", "name" }` pairs) gives another. `upload_dir` takes a directory as
+`localPath` and uploads its files the same way (up to 500 files and, with `recursive`, 500
+subdirectories). With
+`recursive: true`, each subdirectory
+becomes a subfolder of the same name, made just before its files go: it is created when missing
+and reused when one of that name is already there in any letter case. Without it, subdirectories
+are skipped. With `asSubfolder: true`, the directory itself becomes a subfolder of `folderId`.
+
+```json
+{
+  "bucketId": "<bucket-id>",
+  "localPath": "~/projects/site",
+  "recursive": true
+}
+```
+
+Files upload one at a time. The result has a row for each file sent or refused:
+
+- `queued`: accepted. Poll `get_file_status` with its `fileId`, and do not upload it again. A
+  queued file can still fail there, for a daily limit or a funding pause that closed after it was
+  accepted.
+- `failed`: that file only, for example a bad path, a file too large, or a file at least as large
+  as one a full space refused. Smaller files are still tried after a full space. The same holds
+  for a daily limit with no resume time: Console reports it when one file needs more funding than
+  the account's whole daily limit, so that file fails, and once the call has read that, files as
+  large fail without a request while smaller ones go on. Files as large that were sent before it
+  read that stay `queued`, and fail later at `get_file_status`.
+  A file that got no answer at all is `failed` with `upload_unconfirmed`, and the batch stops: it
+  may be stored, so check `list_files` before sending it again.
+- `skipped`: a file named twice in the call.
+
+Files the call did not send are not rows. `summary.notSent` counts them, and `next` holds the
+complete calls that send them: `upload_files` for files whose folder exists (with `names`, so a
+linked file keeps the link's name), and `upload_dir` with `asSubfolder` and the same `recursive`
+for a subdirectory not reached. A call leaves files for `next` when:
+
+- no upload or folder request may start any more (after 45 seconds, so the call normally returns
+  inside a client's request timeout; a request already started still runs to its end); or
+- the batch stopped at a refusal every later file would get too. `stopped` names it:
+  - this account's daily limit, with `retryAt`, or a service-wide funding pause, with `retryAt`
+    when known. Console learns these while it processes an accepted file, so the call reads the
+    status of a queued file that has not settled, the newest and the oldest in turn, at most every
+    3 seconds, and stops when Console failed it for either;
+  - a refused key or an unusable bucket;
+  - Console busy, down or unreachable;
+  - an unexpected error in this server (`internal_error`). The file or subfolder it hit is
+    `failed` and not put in `next`, so sending `next` does not meet it again.
+
+Console limits each API key's requests (100 a minute on the free plan) and its uploads (60 a
+minute), and answers past either with `Retry-After`. Each file costs a bucket read and an upload,
+so a batch reaches these limits. The call waits that long and sends the request again when the
+wait ends inside its 45 seconds; otherwise it stops with `rate_limited`, and with `retryAt` when
+Console sent a usable `Retry-After`.
+
+Send `next` as given, once `stopped` allows it. Re-running the first call instead would upload
+the queued files a second time. A call the client cancelled or timed out may still have uploaded
+files: check `list_files` before calling again.
+
+`upload_dir` skips hidden entries (`.env`, `.git`), credential names (`id_rsa`, `id_ed25519`,
+...), system files (`desktop.ini`, `Thumbs.db`), links that point at any of those (judged by the
+target's path below the directory, so `notes.txt -> .env` is skipped), links to directories and
+subdirectories it cannot read, and lists them in `skippedEntries`. A link to a file is uploaded
+under the link's own name, and a file reached twice in one call is uploaded once. Across a call
+and its `next` it can be uploaded again: for example, a link sent before the budget ran out, and
+its target left for `next`. A subdirectory whose
+subfolder cannot be made (a name Console refuses, a file holding the name, the folder limit) is
+reported in `folders` with `filesNotUploaded`, and not renamed; its files never go to another
+folder. Below a name Console refuses, the tree is still read to count those files (under the
+10,000-entry limit, not the file and subdirectory limits), and hidden or skipped entries there are
+listed too. After the folder limit, a subfolder that already exists still takes its files.
+
+A name Console finds taken is stored with a ` (n)` suffix, and the row's `name` and
+`renamedFrom` show it. A subfolder of the destination always takes a name. A file takes it across
+the whole bucket on a Console that keeps file names unique per bucket, so there a tree with
+`README.md` at two levels gets `README (1).md` on its first run; on one that scopes file names to
+the folder, only a file in the same folder does. Running `upload_dir` again creates no new subfolders, but uploads the files again
+with a suffix.
 
 ## Key minting (`generate_api_key`)
 
@@ -329,7 +413,7 @@ when Console accepts the key; then `api_key_check` lists the spaces the key can 
 refuses the key, `ok` is `false` and `api_key_check.error_code` carries the same code the failing
 call would return (for example `invalid_api_key`). A key with no visible resources still
 passes. If `CONSOLE_SERVICE_PRIVATE_KEY` is not set, `operations_needing_service_key` names the
-operations that always require it (`create_bucket` and `download_file`). Uploads may require
+operations that always require it (`create_bucket` and `download_file`). `upload_file`, `upload_files` and `upload_dir` may require
 the service key to verify the bucket policy. A missing service key does not make `ok` false.
 
 ### Confirming the mint
@@ -1161,7 +1245,7 @@ When a harness starts the server, the server makes one authenticated `GET /api/v
   real file path. The sandbox decides where a download may land; this decides what happens when
   something is already there, so a prompt-injected agent cannot overwrite a dotfile or a
   credential file with content it chose.
-- Path sandboxing **fails closed**. `upload_file` (localPath) and `download_file` (destPath) are confined to the allowed roots — the union of your MCP client’s workspace folders, `CONSOLE_MCP_ALLOWED_DIRS`, and `allowedDirs` explicitly saved with `allowedDirsScope: "shared"`, in that order. Saved lists with fallback or missing scope contribute only when no usable workspace or environment folder exists. A saved ancestor of Home applies only when neither source declares folders. Home itself is refused. The MCP config directory is always protected, including through symlinks. Downloads authorized only by saved folders refuse hidden path components below those folders. An empty allowed list rejects the path. Relative paths (and a leading `~`) are resolved against the first allowed root.
+- Path sandboxing **fails closed**. `upload_file` (localPath), `upload_files` (every path in localPaths), `upload_dir` (the directory, and each file in it) and `download_file` (destPath) are confined to the allowed roots — the union of your MCP client’s workspace folders, `CONSOLE_MCP_ALLOWED_DIRS`, and `allowedDirs` explicitly saved with `allowedDirsScope: "shared"`, in that order. Saved lists with fallback or missing scope contribute only when no workspace/environment folders are provided. A saved ancestor of Home stays fallback-only when workspace or environment folders are available; Home itself is refused. The MCP config directory is always protected, including through symlinks. Downloads authorized only by saved folders refuse hidden path components below those folders. If none of those is available the path is **rejected**, so a model-chosen path (e.g. from prompt injection) can't reach an arbitrary file. Relative paths (and a leading `~`) are resolved against the first allowed root rather than the MCP server directory.
 - **Destructive tools ask the human, not only the model.** `delete_bucket`, `delete_file` and
   `download_file` with `overwrite: true` need `confirm: true`, which a calling model can compose
   itself. Where the client supports MCP elicitation, the server also shows a prompt in the client's
@@ -1184,7 +1268,7 @@ When a harness starts the server, the server makes one authenticated `GET /api/v
   consistency, so a file whose key shares disagree is refused with an explicit message instead of
   failing as a generic decrypt error. A ciphertext naming a key server this build is not
   configured for can be refused for the same reason.
-- Symlinks are resolved before the containment check: a symlink inside an allowed root that points outside it is rejected, not followed. `upload_file` still follows live in-root links (macOS `/tmp` → `/private/tmp`). `download_file` additionally refuses a dest whose **final component** is a symlink, even when the target is inside the roots. A new file under an in-root **directory** symlink (`link-dir/new.txt`) is still allowed; the link is resolved before the write, so the file lands in the real directory it points at — refusing parent links would break `/tmp`.
+- Symlinks are resolved before the containment check: a symlink inside an allowed root that points outside it is rejected, not followed. `upload_file` and `upload_files` still follow live in-root links (macOS `/tmp` → `/private/tmp`). `upload_dir` checks every file it walks the same way, uploads a linked file under the link's own name, never follows a link to a directory (it can leave the roots or loop back), and leaves out hidden entries, the credential names a download refuses, `desktop.ini` / `Thumbs.db`, and any link whose target path below the directory has one of those (so `notes.txt -> .env` does not carry the secret up under another name), listing each in `skippedEntries`. A hard link cannot be told from its target and is not covered. `download_file` additionally refuses a dest whose **final component** is a symlink, even when the target is inside the roots. A new file under an in-root **directory** symlink (`link-dir/new.txt`) is still allowed; the link is resolved before the write, so the file lands in the real directory it points at — refusing parent links would break `/tmp`.
 - **Accepted limitation (ancestor-directory TOCTOU):** the _final_ path component is protected against a symlink swapped in after validation (reads open with `O_NOFOLLOW`; downloads write a sibling temp then `rename`), but a swap of an _ancestor_ directory between the check and the open is not closed — Node exposes no `openat2`/descriptor-relative traversal on any platform. Exploiting it requires a local process that already holds write access inside an allowed root and wins a race — a strictly weaker position than reading the credential file directly. Prefer per-user allowed roots, and avoid pointing `CONSOLE_MCP_ALLOWED_DIRS` at a directory that other local users can write — or whose ancestor directories they can write.
 - Contract identity is resolved by **network** (one Console deployment per network: testnet, mainnet); a loopback host gets the testnet package set. A wrong package set cannot over-permission anything — the validator allowlists exact packages and refuses to sign, anchors recorded under other ids go stale, and `seal_approve` targets a package the key servers will not honour.
 - A decrypted `download_file` output is written `0600` (pinned via `fchmod`, not just the open mode a loose umask could widen) — it was private enough to be Seal-encrypted at rest, so it should not land world- or group-readable on a shared machine.

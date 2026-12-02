@@ -122,6 +122,14 @@
       "description": "Read a local file, encrypt it with Seal, and upload it, optionally into a subfolder of the bucket."
     },
     {
+      "name": "upload_files",
+      "description": "Encrypt and upload up to 100 local files into one folder of a bucket in one call, with one result row per file."
+    },
+    {
+      "name": "upload_dir",
+      "description": "Encrypt and upload a local directory's files into a folder; with recursive, mirror its subdirectories as subfolders."
+    },
+    {
       "name": "download_file",
       "description": "Download a file, decrypt it, and save it locally."
     },

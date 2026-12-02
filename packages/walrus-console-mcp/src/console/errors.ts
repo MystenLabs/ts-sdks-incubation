@@ -22,6 +22,18 @@ export class ConsoleApiError extends Data.TaggedError("ConsoleApiError")<{
    */
   readonly fileCount?: number;
   readonly folderCount?: number;
+  /**
+   * A 429's `Retry-After`, in seconds, when Console sent one: its per-key
+   * upload limit says when the next upload is let through.
+   */
+  readonly retryAfterSeconds?: number;
+  /**
+   * Set when the upload request may have reached Console but no answer came
+   * back: the raw upload's transport failure and the accept timeout. A missing
+   * `status` alone does not mean that: an id refused before the request, or a
+   * redirect Console answered with, has no status either.
+   */
+  readonly noAnswer?: boolean;
 }> {}
 
 /**

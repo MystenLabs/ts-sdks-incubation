@@ -1721,6 +1721,8 @@ export class ConsoleStorageService extends Effect.Service<ConsoleStorageService>
                     "cutoff, with no fileId reaching this call either way. Check list_files " +
                     "for a file with this name before uploading again, to avoid creating a " +
                     "duplicate.",
+                  // The timeout cannot tell which step it cut, so it may be the upload.
+                  noAnswer: true,
                 }),
             }),
           ),
