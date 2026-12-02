@@ -198,7 +198,7 @@ describe("upload_dir, a link left for `next`", () => {
           localPaths: [
             at("tree", "a01.txt"),
             at("tree", "b-link.txt"),
-            at("tree", "target-here.txt"),
+            // The same file as b-link.txt, already set aside: not handed back twice.
             at("tree", "zz-link.txt"),
           ],
           names: [

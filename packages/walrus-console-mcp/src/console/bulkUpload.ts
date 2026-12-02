@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { HttpClientError } from "@effect/platform";
@@ -416,7 +417,7 @@ interface Batch {
    * account's whole daily limit (a daily limit with no resume time).
    */
   fundingCeiling: number | undefined;
-  /** Real paths sent or refused in this call. */
+  /** Real paths and file identities sent, refused or set aside in this call. */
   readonly seen: Set<string>;
   readonly rows: BulkFileRow[];
   /** Files queued in this call, newest last, for the status reads. */
@@ -468,6 +469,13 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
     pendingDirFiles: 0,
   };
 };
+
+/**
+ * Device and inode, so two hard links to one file are one file. A file system
+ * that reports no inode (0) falls back to the real path.
+ */
+const fileIdentity = (realPath: string, stat: BigIntStats): string =>
+  stat.ino === 0n ? realPath : `${stat.dev}:${stat.ino}`;
 
 const budgetSpent = (b: Batch) => b.work > 0 && b.now() - b.start > BULK_START_BUDGET_MS;
 
@@ -612,9 +620,34 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   progress: { sent: boolean },
 ) {
   const { localPath, shownAs, storeAs } = file;
-  if (b.stopped !== undefined || budgetSpent(b)) return pend(b, file, folderId);
-  if (b.work > 0) yield* probe(b);
-  if (b.stopped !== undefined) return pend(b, file, folderId);
+  const sending = b.stopped === undefined && !budgetSpent(b);
+  if (sending && b.work > 0) yield* probe(b);
+  const duplicate = (resolved: string, outcome: string) => {
+    b.rows.push({
+      path: shownAs,
+      state: "skipped",
+      error: {
+        code: "duplicate_path",
+        message: `The same file as an earlier path in this call (${resolved}); ${outcome}.`,
+      },
+    });
+  };
+  if (!sending || b.stopped !== undefined) {
+    // A file this call already sent, refused or set aside is not set aside
+    // again, so sending `next` does not store it twice. One that cannot be
+    // resolved or read here goes to `next` as before, which refuses it there.
+    const resolved = yield* Effect.either(b.deps.resolvePath(localPath));
+    if (resolved._tag === "Right") {
+      const stat = yield* Effect.either(
+        Effect.tryPromise(() => fs.stat(resolved.right, { bigint: true })),
+      );
+      const keys = [resolved.right];
+      if (stat._tag === "Right") keys.push(fileIdentity(resolved.right, stat.right));
+      if (keys.some((key) => b.seen.has(key))) return duplicate(resolved.right, "not sent again");
+      for (const key of keys) b.seen.add(key);
+    }
+    return pend(b, file, folderId);
+  }
   b.work += 1;
   const fail = (error: BulkRowError) => {
     b.rows.push({ path: shownAs, state: "failed", error });
@@ -624,22 +657,14 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   if (resolved._tag === "Left") {
     return fail({ code: "local_path", message: resolved.left.message });
   }
-  if (b.seen.has(resolved.right)) {
-    b.rows.push({
-      path: shownAs,
-      state: "skipped",
-      error: {
-        code: "duplicate_path",
-        message: `The same file as an earlier path in this call (${resolved.right}); uploaded once.`,
-      },
-    });
-    return;
-  }
+  if (b.seen.has(resolved.right)) return duplicate(resolved.right, "uploaded once");
   b.seen.add(resolved.right);
   // The sandbox resolves a path whose file does not exist yet (it serves the
   // download side too), so ask the filesystem before the upload spends a
   // request on the bucket's policy. The read itself still checks again.
-  const stat = yield* Effect.either(Effect.tryPromise(() => fs.stat(resolved.right)));
+  const stat = yield* Effect.either(
+    Effect.tryPromise(() => fs.stat(resolved.right, { bigint: true })),
+  );
   if (stat._tag === "Left") {
     return fail({ code: "local_path", message: `No file at ${resolved.right}. Not uploaded.` });
   }
@@ -649,7 +674,10 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       message: `${resolved.right} is not a file. Not uploaded; use upload_dir for a directory.`,
     });
   }
-  const size = stat.right.size;
+  const identity = fileIdentity(resolved.right, stat.right);
+  if (b.seen.has(identity)) return duplicate(resolved.right, "uploaded once");
+  b.seen.add(identity);
+  const size = Number(stat.right.size);
   if (b.quotaCeiling !== undefined && size >= b.quotaCeiling) {
     return fail(
       withCondition(
