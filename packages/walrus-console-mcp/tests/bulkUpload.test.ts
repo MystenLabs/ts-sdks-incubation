@@ -675,6 +675,34 @@ describe("upload_files", () => {
     expect(result.next?.[0]?.arguments).toMatchObject({ localPaths: [paths[2]] });
   });
 
+  it.each([
+    [
+      "upload_unconfirmed",
+      {
+        failUpload: {
+          "b.txt": () =>
+            new ConsoleApiError({ message: "Multipart upload failed", noAnswer: true }),
+        },
+      },
+    ],
+    ["internal_error", { dieUpload: { "b.txt": new RangeError("Invalid time value") } }],
+  ])(
+    "does not mention `next` when a stop with %s on the last file leaves none",
+    async (code, opts) => {
+      const stub = makeConsole(opts);
+      const paths = await Promise.all(["a.txt", "b.txt"].map((n) => write(n)));
+
+      const result = await run(
+        uploadFilesInBulk({ bucketId: BUCKET, localPaths: paths }, deps()),
+        stub.layer,
+      );
+
+      expect(result.stopped).toMatchObject({ code });
+      expect(result.next).toBeUndefined();
+      expect(result.note).not.toMatch(/`next`/);
+    },
+  );
+
   it("stops at a refusal raised before the upload request, and hands the file back", async () => {
     // pathSegment's refusal: no status, but nothing was sent, so not unconfirmed.
     const stub = makeConsole({

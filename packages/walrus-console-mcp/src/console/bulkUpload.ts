@@ -855,20 +855,22 @@ const ACCEPTED_NOTE =
   "for a daily limit or a funding pause that closed after it was accepted. Do not upload a " +
   "queued file again: a second upload stores a second copy under a ` (n)` name.";
 
-const stopNote = (stop: Stop): string => {
+const stopNote = (stop: Stop, hasNext: boolean): string => {
   if (stop.code === "upload_unconfirmed") {
     return (
       "Console did not answer one upload, so that file may be stored: its row says so " +
-      "(failed, upload_unconfirmed), and `next` leaves it out; check list_files for it before " +
-      "sending it again. Wait a minute, then send `next` once."
+      "(failed, upload_unconfirmed); check list_files for it before sending it again." +
+      (hasNext ? " `next` leaves it out. Wait a minute, then send `next` once." : "")
     );
   }
   if (stop.code === "internal_error") {
     return (
       "This MCP server hit an unexpected error and stopped the batch (internal_error; " +
       "`stopped.message` has it). Report it. The file or subfolder it hit is failed with " +
-      "internal_error and is not in `next`, so sending `next` does not meet it again; " +
-      "`next` holds the rest."
+      "internal_error" +
+      (hasNext
+        ? " and is not in `next`, so sending `next` does not meet it again; `next` holds the rest."
+        : ".")
     );
   }
   if (stop.condition === "daily_limit") {
@@ -928,7 +930,7 @@ const finish = (
     );
   }
   if (b.stopped !== undefined) {
-    parts.push(stopNote(b.stopped));
+    parts.push(stopNote(b.stopped, next.length > 0));
   } else if (next.length > 0) {
     parts.push(
       `No upload or folder request starts after ${BULK_START_BUDGET_MS / 1000} seconds, so ` +
