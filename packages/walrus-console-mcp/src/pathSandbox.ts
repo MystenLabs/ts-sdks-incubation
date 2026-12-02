@@ -186,16 +186,29 @@ export interface RootsCapableServer {
 /**
  * A request that checks its destination twice must not lose the client's roots to a failed
  * second `roots/list`: it gets the last answer instead. A later answer that succeeds still wins.
+ *
+ * `askAfterFailure: false` stops asking once a request has failed, and answers every later one
+ * as that one was answered: the last success, or the failure when there was none. A call that
+ * checks many paths then waits out one `roots/list` timeout, not one per path.
  */
-export function rememberRoots(server: RootsCapableServer): RootsCapableServer {
+export function rememberRoots(
+  server: RootsCapableServer,
+  { askAfterFailure = true }: { readonly askAfterFailure?: boolean } = {},
+): RootsCapableServer {
   let last: { readonly roots: readonly Root[] } | undefined;
+  let failed: { readonly error: unknown } | undefined;
   return {
     getClientCapabilities: () => server.getClientCapabilities(),
     listRoots: async (params, options) => {
+      if (failed !== undefined && !askAfterFailure) {
+        if (last === undefined) throw failed.error;
+        return last;
+      }
       try {
         last = await server.listRoots(params, options);
         return last;
       } catch (error) {
+        failed = { error };
         if (last === undefined) throw error;
         return last;
       }

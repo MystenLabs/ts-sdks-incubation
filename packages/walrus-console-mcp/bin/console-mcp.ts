@@ -825,11 +825,13 @@ server.registerTool(
   ),
 );
 
-// COMG-1088. The path sandbox's resolver for every path a bulk call touches,
-// the same one upload_file uses; a refused path fails its own row only. One view of
-// the roots per call, so a failed roots/list partway through cannot drop them.
+// The path sandbox's resolver for every path a bulk call touches,
+// the same one upload_file uses; a refused path fails its own row only. Each path asks
+// the client for its roots again, so a narrower answer applies at once. After the first
+// roots/list that fails, the call stops asking and keeps the last answer (or the failure,
+// when none came), so a client that never answers costs one timeout per call.
 const bulkDeps = (): BulkDeps => {
-  const roots = rememberRoots(server.server);
+  const roots = rememberRoots(server.server, { askAfterFailure: false });
   return {
     resolvePath: (localPath) =>
       Effect.tryPromise({

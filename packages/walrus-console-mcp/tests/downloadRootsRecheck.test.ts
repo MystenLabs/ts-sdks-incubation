@@ -80,3 +80,42 @@ describe("the download recheck against the client's roots", () => {
     ).rejects.toThrow(/cannot be used/);
   });
 });
+
+describe("a bulk call's roots after a failed roots/list", () => {
+  const counted = (...answers: Array<string | Error>) => {
+    const inner = client(...answers);
+    const asked = { count: 0 };
+    const server: RootsCapableServer = {
+      getClientCapabilities: inner.getClientCapabilities,
+      listRoots: async (params, options) => {
+        asked.count += 1;
+        return inner.listRoots(params, options);
+      },
+    };
+    return { server, asked };
+  };
+
+  it("keeps the last answer without asking again", async () => {
+    const { server, asked } = counted(workspace, new Error("roots/list timed out"), other);
+    const roots = rememberRoots(server, { askAfterFailure: false });
+
+    for (let i = 0; i < 4; i++) {
+      await expect(
+        resolveDownloadDestWithinRoots(roots, "out.txt", "Destination", {}),
+      ).resolves.toBe(join(workspace, "out.txt"));
+    }
+    expect(asked.count).toBe(2);
+  });
+
+  it("keeps refusing without asking again when the first request failed", async () => {
+    const { server, asked } = counted(new Error("roots/list timed out"), workspace);
+    const roots = rememberRoots(server, { askAfterFailure: false });
+
+    for (let i = 0; i < 3; i++) {
+      await expect(
+        resolveDownloadDestWithinRoots(roots, "out.txt", "Destination", {}),
+      ).rejects.toThrow(/cannot be used/);
+    }
+    expect(asked.count).toBe(1);
+  });
+});
