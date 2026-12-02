@@ -5,7 +5,7 @@ import { HttpClientError } from "@effect/platform";
 import { Duration, Effect } from "effect";
 import { checkSensitiveDownloadPath } from "../sensitiveFileNames";
 import { ConsoleApiClient } from "./ConsoleApiClient";
-import { ConsoleStorageService } from "./ConsoleStorageService";
+import { ConsoleStorageService, type FileStatusWithGuidance } from "./ConsoleStorageService";
 import {
   ConsoleApiError,
   ConsoleAuthError,
@@ -520,39 +520,32 @@ const probe = Effect.fn("bulkUpload.probe")(function* (b: Batch) {
   const read = yield* Effect.either(storage.getFileStatus(b.bucketId, FileId.make(target.fileId)));
   // A read that fails says nothing about the caps; the uploads go on.
   if (read._tag === "Left") return;
-  const data = read.right.data as {
-    readonly state: string;
-    readonly error?: {
-      readonly code?: string;
-      readonly message?: string;
-      readonly retry_at?: string;
-    };
-    readonly condition?: UploadFailureCondition;
-    readonly guidance?: string;
-  };
+  const data: FileStatusWithGuidance["data"] = read.right.data;
   if (data.state === "queued" || data.state === "active") return;
   target.settled = true;
   if (data.state !== "failed") return;
+  const { condition, guidance } =
+    "condition" in data ? data : { condition: undefined, guidance: undefined };
   const failure: BulkRowError = {
     code: data.error?.code ?? "upload_failed",
     message: data.error?.message ?? "Console failed this file while processing it.",
-    ...(data.condition !== undefined ? { condition: data.condition } : {}),
+    ...(condition !== undefined ? { condition } : {}),
     ...(typeof data.error?.retry_at === "string" ? { retryAt: data.error.retry_at } : {}),
-    ...(data.guidance !== undefined ? { guidance: data.guidance } : {}),
+    ...(guidance !== undefined ? { guidance } : {}),
   };
   const row = b.rows[target.row];
   if (row !== undefined) b.rows[target.row] = { ...row, state: "failed", error: failure };
   if (
-    data.condition === "funding_paused" ||
-    (data.condition === "daily_limit" && failure.retryAt !== undefined)
+    condition === "funding_paused" ||
+    (condition === "daily_limit" && failure.retryAt !== undefined)
   ) {
     b.stopped = { ...failure, transient: false };
-  } else if (data.condition === "daily_limit") {
+  } else if (condition === "daily_limit") {
     // No resume time: Console counted nothing against the cap, because this
     // file alone needs more than all of it (uploadFailure.ts). Funding grows
     // with size, so files as large go no better, and smaller ones may fit.
     b.fundingCeiling = Math.min(b.fundingCeiling ?? Infinity, target.size);
-  } else if (data.condition === "storage_cap") {
+  } else if (condition === "storage_cap") {
     b.quotaCeiling = Math.min(b.quotaCeiling ?? Infinity, target.size);
   }
 });
