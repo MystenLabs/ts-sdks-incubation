@@ -826,14 +826,18 @@ server.registerTool(
 );
 
 // COMG-1088. The path sandbox's resolver for every path a bulk call touches,
-// the same one upload_file uses; a refused path fails its own row only.
-const bulkDeps = (): BulkDeps => ({
-  resolvePath: (localPath) =>
-    Effect.tryPromise({
-      try: () => resolvePathWithinRoots(server.server, localPath, "Source"),
-      catch: (e) => (e instanceof Error ? e : new Error(String(e))),
-    }),
-});
+// the same one upload_file uses; a refused path fails its own row only. One view of
+// the roots per call, so a failed roots/list partway through cannot drop them.
+const bulkDeps = (): BulkDeps => {
+  const roots = rememberRoots(server.server);
+  return {
+    resolvePath: (localPath) =>
+      Effect.tryPromise({
+        try: () => resolvePathWithinRoots(roots, localPath, "Source"),
+        catch: (e) => (e instanceof Error ? e : new Error(String(e))),
+      }),
+  };
+};
 
 const BULK_ROWS_DESCRIPTION =
   "Files upload one at a time, each as upload_file would. The result has a row for each file " +
