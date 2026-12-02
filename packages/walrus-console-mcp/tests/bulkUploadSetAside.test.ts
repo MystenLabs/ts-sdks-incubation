@@ -102,7 +102,8 @@ describe("a path set aside for next", () => {
     ]);
   });
 
-  it("is not read when it names a network share", async () => {
+  // Only Windows reads `\\server\share` as an absolute path; elsewhere it is relative and never reaches realpath.
+  it.runIf(process.platform === "win32")("is not read when it names a network share", async () => {
     const a = await writeIn(tmp, "a.txt");
     const share = "\\\\server\\share\\x.txt";
     const { clock, stub } = budgetAfterFirst();
