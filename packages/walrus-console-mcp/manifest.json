@@ -65,7 +65,7 @@
     "console_mcp_allowed_dirs": {
       "type": "directory",
       "title": "Allowed Directories",
-      "description": "The folder upload_file / download_file may access.",
+      "description": "The folder upload_file, upload_files, upload_dir and download_file may access.",
       "required": true,
       "multiple": false
     },
