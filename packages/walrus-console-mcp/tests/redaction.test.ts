@@ -6,6 +6,7 @@ import {
   debugErrorsEnabled,
   formatToolError,
   installLogRedaction,
+  quoteForDisplay,
   REDACTION_PLACEHOLDER,
   redactString,
   redactValue,
@@ -297,5 +298,22 @@ describe("CONSOLE_CREDENTIAL_BUNDLE", () => {
     expect(redactString(`bundle=${BUNDLE}`)).not.toContain(API_KEY);
     const disclosure = `owner=${OWNER_ADDRESS} manager=${KEY_ADMIN_ADDRESS}`;
     expect(redactString(disclosure)).toBe(disclosure);
+  });
+});
+
+// R5 (clud-bot round 4): invisible format characters reach confirmation prompts
+// as they are, so a prompt can show a name that differs from the one acted on.
+describe("quoteForDisplay and invisible format characters", () => {
+  it.each([
+    ["ZERO WIDTH SPACE", "\u200b"],
+    ["BYTE ORDER MARK", "\ufeff"],
+    ["SOFT HYPHEN", "\u00ad"],
+    ["TAG LATIN SMALL LETTER A", "\u{e0061}"],
+    ["LANGUAGE TAG", "\u{e0001}"],
+  ])("R5: shows %s as an escape, not as itself", (name, char) => {
+    const shown = quoteForDisplay(`a${char}b`);
+    console.info(`[R5] ${name}: ${JSON.stringify(shown)}`);
+    expect(shown).not.toContain(char);
+    expect(shown).toMatch(/^"a\\u.*b"$/);
   });
 });
