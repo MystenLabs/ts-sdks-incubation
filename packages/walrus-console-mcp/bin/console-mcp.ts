@@ -980,7 +980,8 @@ server.registerTool(
       "Thumbs.db), links to any of those (judged by where the link points below the directory), " +
       "links to directories and subdirectories it cannot read are skipped and listed. " +
       "A link to a file is uploaded under the link's own name, and a file reached twice in one " +
-      "call is uploaded once (across a call and its `next`, it can be uploaded again). Up to " +
+      "call is uploaded once, `next` included (a subdirectory handed back in `next` can still " +
+      "upload it again). Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +
       "reach comes back in `next` as an upload_dir call with asSubfolder and the same recursive; " +

@@ -304,7 +304,8 @@ Files upload one at a time. The result has a row for each file sent or refused:
   large fail without a request while smaller ones go on. Files as large that were sent before it
   read that stay `queued`, and fail later at `get_file_status`.
   A file that got no answer at all is `failed` with `upload_unconfirmed`, and the batch stops: it
-  may be stored, so check `list_files` before sending it again.
+  may be stored, so check `list_files` before sending it again. An upload Console accepted without
+  naming the file gets the same code, and the batch goes on.
 - `skipped`: a file named twice in the call.
 
 Files the call did not send are not rows. `summary.notSent` counts them, and `next` holds the
@@ -320,7 +321,8 @@ for a subdirectory not reached. A call leaves files for `next` when:
     status of a queued file that has not settled, the newest and the oldest in turn, at most every
     3 seconds, and stops when Console failed it for either;
   - a refused key or an unusable bucket;
-  - Console busy, down or unreachable;
+  - Console busy, down or unreachable. A busy or down answer (HTTP 5xx) puts the file it hit in
+    `next`, though Console may have stored it: check `list_files` for it before sending `next`;
   - an unexpected error in this server (`internal_error`). The file or subfolder it hit is
     `failed` and not put in `next`, so sending `next` does not meet it again.
 
@@ -338,10 +340,11 @@ files: check `list_files` before calling again.
 ...), system files (`desktop.ini`, `Thumbs.db`), links that point at any of those (judged by the
 target's path below the directory, so `notes.txt -> .env` is skipped), links to directories and
 subdirectories it cannot read, and lists them in `skippedEntries`. A link to a file is uploaded
-under the link's own name, and a file reached twice in one call is uploaded once. Across a call
-and its `next` it can be uploaded again: for example, a link sent before the budget ran out, and
-its target left for `next`. A subdirectory whose
-subfolder cannot be made (a name Console refuses, a file holding the name, the folder limit) is
+under the link's own name, and a file reached twice in one call is uploaded once, `next`
+included. A subdirectory handed back as an `upload_dir` call can still upload it again: for
+example, a link sent before the budget ran out, and its target in a subdirectory not reached. A
+subdirectory whose subfolder cannot be made (a name Console refuses or one with a directional or
+control character, a file holding the name, the folder limit) is
 reported in `folders` with `filesNotUploaded`, and not renamed; its files never go to another
 folder. Below a name Console refuses, the tree is still read to count those files (under the
 10,000-entry limit, not the file and subdirectory limits), and hidden or skipped entries there are
