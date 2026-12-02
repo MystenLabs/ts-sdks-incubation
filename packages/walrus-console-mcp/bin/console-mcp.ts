@@ -853,13 +853,16 @@ const BULK_ROWS_DESCRIPTION =
   "when no answer came back at all, it also stops the batch) or `skipped` (a file named twice). Files not sent are not rows: summary.notSent " +
   "counts them and `next` holds the complete calls that send them. That happens when no upload " +
   `or folder request may start any more (after ${BULK_START_BUDGET_MS / 1000} seconds, so the ` +
-  "call normally returns inside a client's request timeout) or when the batch stopped " +
+  "call normally returns inside a client's request timeout; an upload already started runs " +
+  "to its end, so a slow last one can run past that time) or when the batch stopped " +
   "(`stopped`) at a refusal every later file would get too: this account's daily limit or a " +
   "service-wide funding pause (read from the status of a queued file not yet settled, the " +
   `newest and the oldest in turn, at most every ${STATUS_PROBE_INTERVAL_MS / 1000} seconds; ` +
   "retryAt says when uploads resume), a refused key, an unusable bucket, Console busy, down or " +
   "unreachable, or an unexpected error in this server (internal_error: the file or subfolder " +
-  "it hit is failed, not put in `next`). Console's per-key rate limits (on " +
+  "it hit is failed, not put in `next`). A stop on Console busy or down (HTTP 5xx) puts the " +
+  "file it hit in `next`, though Console may have stored it: check list_files for it before " +
+  "sending `next`. Console's per-key rate limits (on " +
   "every request and on uploads) are waited out when their Retry-After ends inside that time; " +
   "otherwise the call stops with rate_limited, and retryAt when Console sent a usable " +
   "Retry-After. Send " +
