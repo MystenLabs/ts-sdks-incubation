@@ -703,6 +703,22 @@ describe("upload_files", () => {
     },
   );
 
+  it("does not mention `next` when a daily-limit stop leaves only a duplicate behind", async () => {
+    const stub = makeConsole({ statusOf: () => DAILY_LIMIT_STATUS });
+    const a = await write("a.txt");
+
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: [a, a] }, deps()),
+      stub.layer,
+    );
+
+    expect(result.stopped).toMatchObject({ condition: "daily_limit" });
+    expect(result.files.map((r) => r.state)).toEqual(["failed", "skipped"]);
+    expect(result.next).toBeUndefined();
+    expect(result.note).toMatch(/uploads resume at/);
+    expect(result.note).not.toMatch(/`next`/);
+  });
+
   it("stops at a refusal raised before the upload request, and hands the file back", async () => {
     // pathSegment's refusal: no status, but nothing was sent, so not unconfirmed.
     const stub = makeConsole({

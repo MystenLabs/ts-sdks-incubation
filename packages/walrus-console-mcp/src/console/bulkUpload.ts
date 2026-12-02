@@ -856,48 +856,54 @@ const ACCEPTED_NOTE =
   "queued file again: a second upload stores a second copy under a ` (n)` name.";
 
 const stopNote = (stop: Stop, hasNext: boolean): string => {
+  const advise = (advice: string) => (hasNext ? ` ${advice}` : "");
   if (stop.code === "upload_unconfirmed") {
     return (
       "Console did not answer one upload, so that file may be stored: its row says so " +
       "(failed, upload_unconfirmed); check list_files for it before sending it again." +
-      (hasNext ? " `next` leaves it out. Wait a minute, then send `next` once." : "")
+      advise("`next` leaves it out. Wait a minute, then send `next` once.")
     );
   }
   if (stop.code === "internal_error") {
     return (
       "This MCP server hit an unexpected error and stopped the batch (internal_error; " +
       "`stopped.message` has it). Report it. The file or subfolder it hit is failed with " +
-      "internal_error" +
-      (hasNext
-        ? " and is not in `next`, so sending `next` does not meet it again; `next` holds the rest."
-        : ".")
+      "internal_error." +
+      advise(
+        "It is not in `next`, so sending `next` does not meet it again; `next` holds the rest.",
+      )
     );
   }
   if (stop.condition === "daily_limit") {
     return stop.retryAt !== undefined
-      ? `This account's daily funding limit is reached; uploads resume at ${stop.retryAt}. ` +
-          "Do not send `next` before then."
-      : "This account's daily funding limit is reached. Send `next` only after it resets.";
+      ? `This account's daily funding limit is reached; uploads resume at ${stop.retryAt}.` +
+          advise("Do not send `next` before then.")
+      : "This account's daily funding limit is reached." +
+          advise("Send `next` only after it resets.");
   }
   if (stop.condition === "funding_paused") {
     return (
       "Upload funding is paused service-wide, for every account" +
       (stop.retryAt !== undefined ? `, until ${stop.retryAt} or until an operator lifts it` : "") +
-      ". Send `next` only after it lifts."
+      "." +
+      advise("Send `next` only after it lifts.")
     );
   }
   if (stop.transient && stop.retryAt !== undefined) {
-    return `Console asked to wait (${stop.code}) until ${stop.retryAt}. Send \`next\` once then.`;
+    return (
+      `Console asked to wait (${stop.code}) until ${stop.retryAt}.` +
+      advise("Send `next` once then.")
+    );
   }
   if (stop.transient) {
     return (
-      `Console refused for now or did not answer (${stop.code}). Wait a minute, then send ` +
-      "`next` once."
+      `Console refused for now or did not answer (${stop.code}).` +
+      advise("Wait a minute, then send `next` once.")
     );
   }
   return (
-    `The batch stopped at a refusal every later file would get too (${stop.code}). Fix that ` +
-    "before sending `next`."
+    `The batch stopped at a refusal every later file would get too (${stop.code}).` +
+    advise("Fix that before sending `next`.")
   );
 };
 
