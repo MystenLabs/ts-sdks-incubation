@@ -355,12 +355,12 @@ refuses, the tree is still read to count those files (under the 10,000-entry lim
 and subdirectory limits), and hidden or skipped entries there are listed too. After the folder
 limit, a subfolder that already exists still takes its files.
 
-A name Console finds taken is stored with a ` (n)` suffix, and the row's `name` and
-`renamedFrom` show it. A subfolder of the destination always takes a name. A file takes it across
-the whole bucket on a Console that keeps file names unique per bucket, so there a tree with
-`README.md` at two levels gets `README (1).md` on its first run; on one that scopes file names to
-the folder, only a file in the same folder does. Running `upload_dir` again creates no new subfolders, but uploads the files again
-with a suffix.
+A name taken in the destination folder, by a file or a subfolder, is stored with a ` (n)` suffix,
+and the row's `name` and `renamedFrom` show it. A name a file in another folder of the bucket
+already has gets no suffix: Console may refuse that upload (409, already exists in this bucket),
+failing its row, so a tree with `README.md` at two levels can upload one and have the other
+refused. Running `upload_dir` again creates no new subfolders, but uploads the files again with a
+suffix.
 
 ## Key minting (`generate_api_key`)
 

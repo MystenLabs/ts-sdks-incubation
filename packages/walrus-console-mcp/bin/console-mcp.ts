@@ -706,9 +706,11 @@ server.registerTool(
       "upload step itself (before accept) can still take longer than a client's own " +
       "request timeout on a slow connection or a very large file; a timeout there does " +
       "not necessarily mean the upload failed — check list_files before retrying. " +
-      "A name already taken in the folder is not an error: the file is stored with a " +
+      "A name already taken in the same folder is not an error: the file is stored with a " +
       "` (n)` suffix (a second report.txt becomes report (1).txt), the returned name is " +
-      "the stored one, and renamedFrom holds the name you asked for when it differs. " +
+      "the stored one, and renamedFrom holds the name you asked for when it differs. A name " +
+      "a file in another folder of the bucket already has may be refused instead (409, " +
+      "already exists in this bucket). " +
       "If Console omits the stored name, name and renamedFrom are null. Look up the returned fileId. " +
       "Optionally attaches a description and tags. list_files' q matches the file name " +
       "only, not these. " +
@@ -868,8 +870,10 @@ const BULK_ROWS_DESCRIPTION =
   "Retry-After. Send " +
   "`next` as given, once `stopped` allows it; " +
   "never call again for a `queued` file, since a second upload stores a second copy. A " +
-  "name Console finds taken (by a file, or by a subfolder of the destination) is stored with " +
-  "a ` (n)` suffix; the row's name and renamedFrom show it. A queued row without them was " +
+  "name taken in the destination folder (by a file, or by a subfolder) is stored with a " +
+  "` (n)` suffix; the row's name and renamedFrom show it. A name a file in another folder of " +
+  "the bucket already has may be refused on its row instead (409, already exists in this " +
+  "bucket). A queued row without name and renamedFrom was " +
   "stored under the name asked for, or Console did not report the stored name (look up its " +
   "fileId in list_files). A call the client cancelled or timed out may still have uploaded " +
   "files: check list_files before calling again.";
@@ -1777,7 +1781,7 @@ server.registerTool(
       "Moves a file to another folder of its own bucket. destination is a subfolder's id, or " +
       "a bucket's id for that bucket's root. Nothing is uploaded or encrypted again: the file " +
       "keeps its id and its contents, and only where it is listed changes. A name already " +
-      "taken in the destination is not an error: the file takes the next free ` (n)` suffix, " +
+      "taken in the destination folder is not an error: the file takes the next free ` (n)` suffix, " +
       "`name` in the result is the name it now has, and `renamedFrom` holds the one it had " +
       "(null when unchanged). A destination in another bucket is refused with " +
       "reencrypt_required, because the file is encrypted for its own bucket; nothing is moved. " +
@@ -1813,7 +1817,9 @@ server.registerTool(
       "the user before clearing a field that already has content. A rename can change the " +
       "file's name but not its extension — the extension is fixed at upload and Console " +
       "refuses a `name` whose extension differs from the current one " +
-      "(code: extension_change_not_allowed). At least one field is required.",
+      "(code: extension_change_not_allowed). A name another file of the bucket already has, " +
+      "in any folder, may be refused (409, already exists in this bucket). At least one field " +
+      "is required.",
     inputSchema: {
       fileId: z.string().describe("The file's id, from list_files."),
       name: z
