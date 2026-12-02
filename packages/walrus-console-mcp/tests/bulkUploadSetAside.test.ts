@@ -79,6 +79,29 @@ describe("a path set aside for next", () => {
     ]);
   });
 
+  it("is neither read nor matched to a file sent when it lies inside but links outside", async () => {
+    const a = await writeIn(tmp, "a.txt", "same bytes");
+    const target = path.join(outside, "o.txt");
+    await fsReal.link(a, target);
+    const link = path.join(tmp, "l.txt");
+    await fsReal.symlink(target, link);
+    const { clock, stub } = budgetAfterFirst();
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [a, link] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(touched.filter((p) => p.startsWith(outside))).toEqual([]);
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([[a, "queued"]]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [link] } },
+    ]);
+  });
+
   it("is not read when it names a network share", async () => {
     const a = await writeIn(tmp, "a.txt");
     const share = "\\\\server\\share\\x.txt";
