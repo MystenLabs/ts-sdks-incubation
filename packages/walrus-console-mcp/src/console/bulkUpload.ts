@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { HttpClientError } from "@effect/platform";
 import { Duration, Effect } from "effect";
+import { isWithinRoots } from "../pathSandbox";
 import { checkSensitiveDownloadPath } from "../sensitiveFileNames";
 import { ConsoleApiClient } from "./ConsoleApiClient";
 import { ConsoleStorageService, type FileStatusWithGuidance } from "./ConsoleStorageService";
@@ -429,6 +430,8 @@ interface Batch {
    * the row path of the first file that had them.
    */
   readonly seen: Map<string, string>;
+  /** Directories the sandbox placed inside the allowed folders in this call. */
+  readonly insideDirs: Set<string>;
   readonly rows: BulkFileRow[];
   /** Files queued in this call, newest last, for the status reads. */
   readonly queued: { fileId: string; row: number; size: number; settled: boolean }[];
@@ -475,6 +478,7 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
     quotaCeiling: undefined,
     fundingCeiling: undefined,
     seen: new Map(),
+    insideDirs: new Set(),
     rows: [],
     queued: [],
     lastProbe: undefined,
@@ -491,6 +495,21 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
  */
 const fileIdentity = (stat: BigIntStats): string | undefined =>
   stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
+
+/**
+ * The real path of an absolute path, or undefined without reading it when it
+ * does not lie below a directory the sandbox placed inside the allowed folders
+ * in this call. Undefined too when its real path leaves them.
+ */
+const realPathInside = Effect.fn("bulkUpload.realPathInside")(function* (
+  b: Batch,
+  localPath: string,
+) {
+  const inside = (p: string) => isWithinRoots(p, [...b.insideDirs]);
+  if (!inside(localPath)) return undefined;
+  const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(localPath)));
+  return real._tag === "Right" && inside(real.right) ? real.right : undefined;
+});
 
 const budgetSpent = (b: Batch) => b.work > 0 && b.now() - b.start > BULK_START_BUDGET_MS;
 
@@ -664,21 +683,18 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     // A file this call already sent, refused or set aside is not set aside
     // again, so sending `next` does not store it twice. One that cannot be
     // resolved or read here goes to `next` as before, which refuses it there.
-    // Telling files apart needs no containment check, so an absolute path skips
-    // the sandbox and its roots/list request; a relative one resolves against
-    // the allowed folders, so only the sandbox can resolve it.
-    const resolved = yield* Effect.either<string, Error, never>(
-      path.isAbsolute(localPath)
-        ? Effect.tryPromise(() => fs.realpath(localPath))
-        : b.deps.resolvePath(localPath),
-    );
-    if (resolved._tag === "Right") {
-      if (leftOut(resolved.right)) return;
-      const stat = yield* Effect.either(
-        Effect.tryPromise(() => fs.stat(resolved.right, { bigint: true })),
-      );
+    // An absolute path skips the sandbox and its roots/list request, and is
+    // read only below a directory the sandbox already placed inside the allowed
+    // folders; any other goes to `next` unjudged. A relative one resolves
+    // against the allowed folders, so only the sandbox can resolve it.
+    const real = path.isAbsolute(localPath)
+      ? yield* realPathInside(b, localPath)
+      : yield* b.deps.resolvePath(localPath).pipe(Effect.orElseSucceed(() => undefined));
+    if (real !== undefined) {
+      if (leftOut(real)) return;
+      const stat = yield* Effect.either(Effect.tryPromise(() => fs.stat(real, { bigint: true })));
       const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
-      const keys = identity === undefined ? [resolved.right] : [resolved.right, identity];
+      const keys = identity === undefined ? [real] : [real, identity];
       if (duplicateOf(keys)) return;
     }
     return pend(b, file, folderId);
@@ -692,6 +708,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   if (resolved._tag === "Left") {
     return fail({ code: "local_path", message: resolved.left.message });
   }
+  b.insideDirs.add(path.dirname(resolved.right));
   if (leftOut(resolved.right)) return;
   if (duplicateOf([resolved.right])) return;
   // The sandbox resolves a path whose file does not exist yet (it serves the
@@ -1274,6 +1291,7 @@ export const uploadDirectory = Effect.fn("bulkUpload.uploadDirectory")(function*
   }
 
   const b = newBatch(input.bucketId, input.sealPolicyId, deps);
+  b.insideDirs.add(dir);
   const folders: BulkFolderRow[] = [];
   /** Folder-wide refusals: once one says no, no later create is tried. */
   let folderStop: BulkRowError | undefined;
