@@ -336,21 +336,23 @@ Send `next` as given, once `stopped` allows it. Re-running the first call instea
 the queued files a second time. A call the client cancelled or timed out may still have uploaded
 files: check `list_files` before calling again.
 
-`upload_dir` skips hidden entries (`.env`, `.git`), credential names (`id_rsa`, `id_ed25519`,
-...), system files (`desktop.ini`, `Thumbs.db`), links that point at any of those (judged by the
-target's path below the directory, so `notes.txt -> .env` is skipped), links to directories and
+`upload_dir` skips hidden entries (`.env`, `.git`), credential names (`id_rsa`, `id_ed25519`, ...),
+system files (`desktop.ini`, `Thumbs.db`), links that point at any of those (judged by the target's
+path below the directory, so `notes.txt -> .env` is skipped), links to directories and
 subdirectories it cannot read, and lists them in `skippedEntries`. A file or subdirectory handed
-back in `next` is judged by these rules when it is handed back; when `next` runs, only the allowed
-folders are checked. A link to a file is uploaded
-under the link's own name, and a file reached twice in one call is uploaded once, `next`
-included. A subdirectory handed back as an `upload_dir` call can still upload it again: for
-example, a link sent before the budget ran out, and its target in a subdirectory not reached. A
-subdirectory whose subfolder cannot be made (a name Console refuses or one with a directional,
-control or invisible format character, a file holding the name, the folder limit) is
-reported in `folders` with `filesNotUploaded`, and not renamed; its files never go to another
-folder. Below a name Console refuses, the tree is still read to count those files (under the
-10,000-entry limit, not the file and subdirectory limits), and hidden or skipped entries there are
-listed too. After the folder limit, a subfolder that already exists still takes its files.
+back in `next` is judged by these rules when it is handed back, wherever it then resolves; one that
+no longer resolves goes back unjudged. `next` itself is checked by the sandbox only, against the
+allowed folders. A link to a file is uploaded under the link's own name. A file reached twice in
+one call is uploaded once; for a file handed back in `next`, that holds only when its real path
+lies below the directory or below one this call has already sent from. A file reached again through
+a subdirectory handed back in `next` can be uploaded again: for example, a link sent before the
+budget ran out, and its target in a subdirectory not reached. A subdirectory whose subfolder cannot
+be made (a name Console refuses or one with a directional, control or invisible format character, a
+file holding the name, the folder limit) is reported in `folders` with `filesNotUploaded`, and not
+renamed; its files never go to another folder. Below a name Console refuses, the tree is still read
+to count those files (under the 10,000-entry limit, not the file and subdirectory limits), and
+hidden or skipped entries there are listed too. After the folder limit, a subfolder that already
+exists still takes its files.
 
 A name Console finds taken is stored with a ` (n)` suffix, and the row's `name` and
 `renamedFrom` show it. A subfolder of the destination always takes a name. A file takes it across
@@ -1273,7 +1275,7 @@ When a harness starts the server, the server makes one authenticated `GET /api/v
   consistency, so a file whose key shares disagree is refused with an explicit message instead of
   failing as a generic decrypt error. A ciphertext naming a key server this build is not
   configured for can be refused for the same reason.
-- Symlinks are resolved before the containment check: a symlink inside an allowed root that points outside it is rejected, not followed. `upload_file` and `upload_files` still follow live in-root links (macOS `/tmp` → `/private/tmp`). `upload_dir` checks every file it walks the same way, uploads a linked file under the link's own name, never follows a link to a directory (it can leave the roots or loop back), and leaves out hidden entries, the credential names a download refuses, `desktop.ini` / `Thumbs.db`, and any link whose target path below the directory has one of those (so `notes.txt -> .env` does not carry the secret up under another name), listing each in `skippedEntries`. A hard link cannot be told from its target and is not covered. `download_file` additionally refuses a dest whose **final component** is a symlink, even when the target is inside the roots. A new file under an in-root **directory** symlink (`link-dir/new.txt`) is still allowed; the link is resolved before the write, so the file lands in the real directory it points at — refusing parent links would break `/tmp`.
+- Symlinks are resolved before the containment check: a symlink inside an allowed root that points outside it is rejected, not followed. `upload_file` and `upload_files` still follow live in-root links (macOS `/tmp` → `/private/tmp`). `upload_dir` checks every file it walks the same way, uploads a linked file under the link's own name, never follows a link to a directory (it can leave the roots or loop back), and leaves out hidden entries, the credential names a download refuses, `desktop.ini` / `Thumbs.db`, and any link whose target path below the directory has one of those (so `notes.txt -> .env` does not carry the secret up under another name), listing each in `skippedEntries`. The skip rules cannot tell a hard link from its target, so they do not cover one; two hard links to the same file reached in one call are still uploaded once. `download_file` additionally refuses a dest whose **final component** is a symlink, even when the target is inside the roots. A new file under an in-root **directory** symlink (`link-dir/new.txt`) is still allowed; the link is resolved before the write, so the file lands in the real directory it points at — refusing parent links would break `/tmp`.
 - **Accepted limitation (ancestor-directory TOCTOU):** the _final_ path component is protected against a symlink swapped in after validation (reads open with `O_NOFOLLOW`; downloads write a sibling temp then `rename`), but a swap of an _ancestor_ directory between the check and the open is not closed — Node exposes no `openat2`/descriptor-relative traversal on any platform. Exploiting it requires a local process that already holds write access inside an allowed root and wins a race — a strictly weaker position than reading the credential file directly. Prefer per-user allowed roots, and avoid pointing `CONSOLE_MCP_ALLOWED_DIRS` at a directory that other local users can write — or whose ancestor directories they can write.
 - Contract identity is resolved by **network** (one Console deployment per network: testnet, mainnet); a loopback host gets the testnet package set. A wrong package set cannot over-permission anything — the validator allowlists exact packages and refuses to sign, anchors recorded under other ids go stale, and `seal_approve` targets a package the key servers will not honour.
 - A decrypted `download_file` output is written `0600` (pinned via `fchmod`, not just the open mode a loose umask could widen) — it was private enough to be Seal-encrypted at rest, so it should not land world- or group-readable on a shared machine.

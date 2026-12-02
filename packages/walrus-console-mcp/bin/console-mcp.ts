@@ -979,11 +979,13 @@ server.registerTool(
       "dot, such as .env or .git), credential names (id_rsa, ...), system files (desktop.ini, " +
       "Thumbs.db), links to any of those (judged by where the link points below the directory), " +
       "links to directories and subdirectories it cannot read are skipped and listed. A file " +
-      "or subdirectory handed back in `next` is judged by these rules when it is handed back; " +
-      "when `next` runs, only the allowed folders are checked. " +
-      "A link to a file is uploaded under the link's own name, and a file reached twice in one " +
-      "call is uploaded once, `next` included (a subdirectory handed back in `next` can still " +
-      "upload it again). Up to " +
+      "or subdirectory handed back in `next` is judged by these rules when it is handed back, " +
+      "wherever it then resolves (one that no longer resolves goes back unjudged); `next` " +
+      "itself is checked by the sandbox only. A link to a file is uploaded under the link's own " +
+      "name. A file reached twice in one call is uploaded once; for a file handed back in " +
+      "`next`, only when its real path lies below the directory or below one this call has " +
+      "already sent from. A file reached again through a subdirectory handed back in `next` " +
+      "can be uploaded again. Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +
       "reach comes back in `next` as an upload_dir call with asSubfolder and the same recursive; " +
