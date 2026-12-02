@@ -825,11 +825,11 @@ server.registerTool(
   ),
 );
 
-// The path sandbox's resolver for every path a bulk call touches,
+// The path sandbox's resolver for every path a bulk call sends,
 // the same one upload_file uses; a refused path fails its own row only. Each path asks
-// the client for its roots again, so a narrower answer applies at once. After the first
-// roots/list that fails, the call stops asking and keeps the last answer (or the failure,
-// when none came), so a client that never answers costs one timeout per call.
+// the client for its roots again, so a narrower answer applies at once, until a roots/list
+// fails: from then on the call stops asking and keeps the last answer (or the failure,
+// when none came) to its end, so a client that never answers costs one timeout per call.
 const bulkDeps = (): BulkDeps => {
   const roots = rememberRoots(server.server, { askAfterFailure: false });
   return {
