@@ -864,7 +864,8 @@ const BULK_ROWS_DESCRIPTION =
   "`next` as given, once `stopped` allows it; " +
   "never call again for a `queued` file, since a second upload stores a second copy. A " +
   "name Console finds taken (by a file, or by a subfolder of the destination) is stored with " +
-  "a ` (n)` suffix; the row's name and renamedFrom show it. A call the client cancelled or timed out may still have uploaded " +
+  "a ` (n)` suffix; the row's name and renamedFrom show it. A queued row without name means " +
+  "Console did not report the stored name; look up its fileId with get_file_status. A call the client cancelled or timed out may still have uploaded " +
   "files: check list_files before calling again.";
 
 server.registerTool(
