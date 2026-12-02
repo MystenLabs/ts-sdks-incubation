@@ -649,6 +649,17 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     });
     return true;
   };
+  /**
+   * Refuses on its row a walked file that now resolves under a name the walk
+   * leaves out: neither its upload nor `next`, which only the sandbox checks,
+   * may carry it.
+   */
+  const leftOut = (real: string) => {
+    const reason = file.walkRoot !== undefined ? excludedTarget(file.walkRoot, real) : undefined;
+    if (reason === undefined) return false;
+    b.rows.push({ path: shownAs, state: "failed", error: leftOutError(real, reason) });
+    return true;
+  };
   if (!sending || b.stopped !== undefined) {
     // A file this call already sent, refused or set aside is not set aside
     // again, so sending `next` does not store it twice. One that cannot be
@@ -662,6 +673,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
         : b.deps.resolvePath(localPath),
     );
     if (resolved._tag === "Right") {
+      if (leftOut(resolved.right)) return;
       const stat = yield* Effect.either(
         Effect.tryPromise(() => fs.stat(resolved.right, { bigint: true })),
       );
@@ -680,16 +692,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   if (resolved._tag === "Left") {
     return fail({ code: "local_path", message: resolved.left.message });
   }
-  // A directory swapped for a link after the walk (to .git, say) must not
-  // carry out what the walk left out.
-  const leftOut =
-    file.walkRoot !== undefined ? excludedTarget(file.walkRoot, resolved.right) : undefined;
-  if (leftOut !== undefined) {
-    return fail({
-      code: "local_path",
-      message: `${resolved.right} lies under a name upload_dir leaves out (${leftOut}). Not uploaded.`,
-    });
-  }
+  if (leftOut(resolved.right)) return;
   if (duplicateOf([resolved.right])) return;
   // The sandbox resolves a path whose file does not exist yet (it serves the
   // download side too), so ask the filesystem before the upload spends a
@@ -1054,6 +1057,15 @@ const excludedTarget = (root: string, target: string): BulkSkippedEntry["reason"
 };
 
 /**
+ * The row for a walked file or subdirectory that, swapped for a link after the
+ * walk (to .git, say), now resolves under a name upload_dir leaves out.
+ */
+const leftOutError = (real: string, reason: BulkSkippedEntry["reason"]): BulkRowError => ({
+  code: "local_path",
+  message: `${real} lies under a name upload_dir leaves out (${reason}). Not uploaded.`,
+});
+
+/**
  * Reads the tree locally, before any request, so a refusal costs nothing.
  * `limited` as for `visit`, for the top directory.
  */
@@ -1279,12 +1291,10 @@ export const uploadDirectory = Effect.fn("bulkUpload.uploadDirectory")(function*
     });
   };
 
+  /** Subdirectories not reached; each is judged again before it goes in `next`. */
+  const leftForNext: { child: WalkedDir; folderId: FolderId | undefined }[] = [];
   const leaveForNext = (child: WalkedDir, folderId: FolderId | undefined) => {
-    // Without recursive only the directory itself (asSubfolder) can be left,
-    // and its call must not mirror the subdirectories this one skipped.
-    b.pendingDirs.push({ localPath: child.localPath, folderId, recursive: input.recursive });
-    // notSent counts what `next` sends: a refused name below is only reported.
-    b.pendingDirFiles += sendableBelow(child);
+    leftForNext.push({ child, folderId });
   };
 
   const stopWith = (classified: Classified) => {
@@ -1472,6 +1482,22 @@ export const uploadDirectory = Effect.fn("bulkUpload.uploadDirectory")(function*
     });
 
   yield* processDir(tree, input.folderId);
+
+  // A subdirectory swapped for a link after the walk (to .git, say) is refused
+  // here: `next` is checked by the sandbox only, not by the walk's name rules.
+  for (const { child, folderId } of leftForNext) {
+    const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(child.localPath)));
+    const reason = real._tag === "Right" ? excludedTarget(dir, real.right) : undefined;
+    if (real._tag === "Right" && reason !== undefined) {
+      notMade(child, "failed", leftOutError(real.right, reason));
+      continue;
+    }
+    // Without recursive only the directory itself (asSubfolder) can be left,
+    // and its call must not mirror the subdirectories this one skipped.
+    b.pendingDirs.push({ localPath: child.localPath, folderId, recursive: input.recursive });
+    // notSent counts what `next` sends: a refused name below is only reported.
+    b.pendingDirFiles += sendableBelow(child);
+  }
 
   return finish(b, {
     folderId: input.folderId ?? null,

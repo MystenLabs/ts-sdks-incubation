@@ -1818,6 +1818,66 @@ describe("upload_dir and a directory swapped during the call", () => {
       error: { code: "local_path" },
     });
   });
+
+  // `next` is checked by the sandbox only, so what it would carry is judged when it is set aside.
+  const swapAfterFirstUpload = (from: string, target: string, type: "file" | "dir") => {
+    const clock = testClock();
+    const state: { error?: Error } = {};
+    let done = false;
+    const stub = makeConsole({
+      onUpload: () => {
+        if (done) return;
+        done = true;
+        clock.advance(BULK_START_BUDGET_MS + 1);
+        try {
+          fsSync.renameSync(at("ws", from), at(`ws-${from}-moved`));
+          fsSync.symlinkSync(at("ws", target), at("ws", from), type);
+        } catch (error) {
+          state.error = error as Error;
+        }
+      },
+    });
+    return { clock, state, stub };
+  };
+
+  it("refuses a walked file set aside by the budget that now resolves under a hidden name", async (ctx) => {
+    await write("ws/a.txt");
+    await write("ws/b.txt", "plain");
+    await write("ws/.git/config", "secret");
+    const { clock, state, stub } = swapAfterFirstUpload("b.txt", ".git/config", "file");
+
+    const result = await run(uploadDirectory(dir("ws"), deps({ now: clock.now })), stub.layer);
+    if ((state.error as NodeJS.ErrnoException | undefined)?.code === "EPERM") return ctx.skip();
+    expect(state.error).toBeUndefined();
+
+    expect(result.files.find((r) => r.path === "b.txt")).toMatchObject({
+      state: "failed",
+      error: { code: "local_path", message: expect.stringMatching(/hidden/) },
+    });
+    expect(result.next).toBeUndefined();
+  });
+
+  it("refuses a subdirectory set aside by the budget that now resolves under a hidden name", async (ctx) => {
+    await write("ws/a.txt");
+    await write("ws/sub/config", "plain");
+    await write("ws/.git/config", "secret");
+    const { clock, state, stub } = swapAfterFirstUpload("sub", ".git", "dir");
+
+    const result = await run(uploadDirectory(dir("ws"), deps({ now: clock.now })), stub.layer);
+    if ((state.error as NodeJS.ErrnoException | undefined)?.code === "EPERM") return ctx.skip();
+    expect(state.error).toBeUndefined();
+
+    expect(result.folders).toEqual([
+      expect.objectContaining({
+        path: "sub",
+        state: "failed",
+        filesNotUploaded: 1,
+        error: expect.objectContaining({ code: "local_path" }),
+      }),
+    ]);
+    expect(result.next).toBeUndefined();
+    expect(result.summary.notSent).toBe(0);
+  });
 });
 
 describe("upload_dir and directory names that hide their text", () => {

@@ -339,7 +339,9 @@ files: check `list_files` before calling again.
 `upload_dir` skips hidden entries (`.env`, `.git`), credential names (`id_rsa`, `id_ed25519`,
 ...), system files (`desktop.ini`, `Thumbs.db`), links that point at any of those (judged by the
 target's path below the directory, so `notes.txt -> .env` is skipped), links to directories and
-subdirectories it cannot read, and lists them in `skippedEntries`. A link to a file is uploaded
+subdirectories it cannot read, and lists them in `skippedEntries`. A file or subdirectory handed
+back in `next` is judged by these rules when it is handed back; when `next` runs, only the allowed
+folders are checked. A link to a file is uploaded
 under the link's own name, and a file reached twice in one call is uploaded once, `next`
 included. A subdirectory handed back as an `upload_dir` call can still upload it again: for
 example, a link sent before the budget ran out, and its target in a subdirectory not reached. A

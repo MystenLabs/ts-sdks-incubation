@@ -978,7 +978,9 @@ server.registerTool(
       "`folders` with filesNotUploaded, and not renamed. Hidden entries (a name starting with a " +
       "dot, such as .env or .git), credential names (id_rsa, ...), system files (desktop.ini, " +
       "Thumbs.db), links to any of those (judged by where the link points below the directory), " +
-      "links to directories and subdirectories it cannot read are skipped and listed. " +
+      "links to directories and subdirectories it cannot read are skipped and listed. A file " +
+      "or subdirectory handed back in `next` is judged by these rules when it is handed back; " +
+      "when `next` runs, only the allowed folders are checked. " +
       "A link to a file is uploaded under the link's own name, and a file reached twice in one " +
       "call is uploaded once, `next` included (a subdirectory handed back in `next` can still " +
       "upload it again). Up to " +
