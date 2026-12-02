@@ -497,9 +497,9 @@ const fileIdentity = (stat: BigIntStats): string | undefined =>
   stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
 
 /**
- * The real path of an absolute path, or undefined without reading it when it
- * does not lie below a directory the sandbox placed inside the allowed folders
- * in this call. Undefined too when its real path leaves them.
+ * The real path of an absolute path, and whether it lies below a directory the
+ * sandbox placed inside the allowed folders in this call. Undefined, without
+ * reading it, when the path as written does not lie below one.
  */
 const realPathInside = Effect.fn("bulkUpload.realPathInside")(function* (
   b: Batch,
@@ -508,7 +508,7 @@ const realPathInside = Effect.fn("bulkUpload.realPathInside")(function* (
   const inside = (p: string) => isWithinRoots(p, [...b.insideDirs]);
   if (!inside(localPath)) return undefined;
   const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(localPath)));
-  return real._tag === "Right" && inside(real.right) ? real.right : undefined;
+  return real._tag === "Right" ? { real: real.right, inside: inside(real.right) } : undefined;
 });
 
 const budgetSpent = (b: Batch) => b.work > 0 && b.now() - b.start > BULK_START_BUDGET_MS;
@@ -684,18 +684,26 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     // again, so sending `next` does not store it twice. One that cannot be
     // resolved or read here goes to `next` as before, which refuses it there.
     // An absolute path skips the sandbox and its roots/list request, and is
-    // read only below a directory the sandbox already placed inside the allowed
-    // folders; any other goes to `next` unjudged. A relative one resolves
+    // resolved only below a directory the sandbox already placed inside the
+    // allowed folders; any other goes to `next` unjudged. Resolved, a walked
+    // file is judged by the walk's rules wherever it leads, but read only when
+    // its real path stays below such a directory. A relative one resolves
     // against the allowed folders, so only the sandbox can resolve it.
-    const real = path.isAbsolute(localPath)
+    const resolved = path.isAbsolute(localPath)
       ? yield* realPathInside(b, localPath)
-      : yield* b.deps.resolvePath(localPath).pipe(Effect.orElseSucceed(() => undefined));
-    if (real !== undefined) {
+      : yield* b.deps.resolvePath(localPath).pipe(
+          Effect.map((real) => ({ real, inside: true })),
+          Effect.orElseSucceed(() => undefined),
+        );
+    if (resolved !== undefined) {
+      const { real, inside } = resolved;
       if (leftOut(real)) return;
-      const stat = yield* Effect.either(Effect.tryPromise(() => fs.stat(real, { bigint: true })));
-      const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
-      const keys = identity === undefined ? [real] : [real, identity];
-      if (duplicateOf(keys)) return;
+      if (inside) {
+        const stat = yield* Effect.either(Effect.tryPromise(() => fs.stat(real, { bigint: true })));
+        const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
+        const keys = identity === undefined ? [real] : [real, identity];
+        if (duplicateOf(keys)) return;
+      }
     }
     return pend(b, file, folderId);
   }

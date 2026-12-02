@@ -1857,6 +1857,27 @@ describe("upload_dir and a directory swapped during the call", () => {
     expect(result.next).toBeUndefined();
   });
 
+  it("refuses a walked file set aside by the budget that now resolves to a hidden name outside the directory", async (ctx) => {
+    await write("ws/a.txt");
+    await write("ws/b.txt", "plain");
+    await write("other/.git/config", "secret");
+    const { clock, state, stub } = swapAfterFirstUpload("b.txt", "../other/.git/config", "file");
+
+    const result = await run(uploadDirectory(dir("ws"), deps({ now: clock.now })), stub.layer);
+    if ((state.error as NodeJS.ErrnoException | undefined)?.code === "EPERM") return ctx.skip();
+    expect(state.error).toBeUndefined();
+
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      ["a.txt", "queued"],
+      ["b.txt", "failed"],
+    ]);
+    expect(result.files[1]?.error).toMatchObject({
+      code: "local_path",
+      message: expect.stringMatching(/hidden/),
+    });
+    expect(result.next).toBeUndefined();
+  });
+
   it("refuses a subdirectory set aside by the budget that now resolves under a hidden name", async (ctx) => {
     await write("ws/a.txt");
     await write("ws/sub/config", "plain");
