@@ -46,11 +46,16 @@ export const SECRET_ENV_VARS = [
   "CONSOLE_CREDENTIAL_BUNDLE",
 ] as const;
 
-/** Show identifiers and paths as a single quoted string with directional controls visible. */
+/**
+ * Show identifiers and paths as a single quoted string with directional, control and invisible
+ * format characters (zero-width, BOM, tag characters) visible.
+ */
 export function quoteForDisplay(value: string): string {
-  return JSON.stringify(value).replace(
-    /[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}]/gu,
-    (control) => `\\u${control.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  return JSON.stringify(value).replace(/[\p{Bidi_Control}\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (control) =>
+    control
+      .split("")
+      .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+      .join(""),
   );
 }
 
