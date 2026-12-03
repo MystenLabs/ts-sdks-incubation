@@ -1,13 +1,16 @@
+import { symlinkSync, unlinkSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { uploadFilesInBulk } from "../src/console/bulkUpload";
+import { BULK_START_BUDGET_MS, uploadFilesInBulk } from "../src/console/bulkUpload";
 import {
   BUCKET,
   budgetAfterFirstUpload,
+  makeConsole,
   run,
   sandboxDeps,
+  testClock,
   writeIn,
 } from "./helpers/bulkUploadHarness";
 
@@ -214,5 +217,44 @@ describe("a path set aside for next", () => {
     expect(result.next).toEqual([
       { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
     ]);
+  });
+  it("does not follow a linked prefix again after it is pointed elsewhere", async () => {
+    await writeIn(tmp, "a.txt");
+    const linkHome = await fsReal.realpath(
+      await fsReal.mkdtemp(path.join(os.tmpdir(), "bulk-link-home-")),
+    );
+    const linked = path.join(linkHome, "L");
+    await fsReal.symlink(tmp, linked);
+    await fsReal.writeFile(path.join(outside, "secret"), "s");
+    const a = path.join(linked, "a.txt");
+    const secret = path.join(linked, "secret");
+    const clock = testClock();
+    // Re-pointed outside while the first file uploads, so `secret` is set aside through it.
+    const stub = makeConsole({
+      onUpload: () => {
+        clock.advance(BULK_START_BUDGET_MS + 1);
+        unlinkSync(linked);
+        symlinkSync(outside, linked);
+      },
+    });
+
+    try {
+      const result = await run(
+        uploadFilesInBulk(
+          { bucketId: BUCKET, localPaths: [a, secret] },
+          sandboxDeps(tmp, { now: clock.now }),
+        ),
+        stub.layer,
+      );
+
+      // Resolving `secret` as written would now follow the link outside.
+      expect(touched).not.toContain(secret);
+      expect(touched.filter((p) => p.startsWith(outside))).toEqual([]);
+      expect(result.next).toEqual([
+        { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [secret] } },
+      ]);
+    } finally {
+      await fsReal.rm(linkHome, { recursive: true, force: true });
+    }
   });
 });
