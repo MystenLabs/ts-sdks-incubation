@@ -200,8 +200,9 @@ export interface BulkDeps {
   readonly resolvePath: (localPath: string) => Effect.Effect<string, Error>;
   /**
    * The same resolver for a relative path set aside for `next`, which is only
-   * compared with the files already seen, never read or sent. The tools answer
-   * every such path in a call from one roots/list. Defaults to `resolvePath`.
+   * compared with the files already seen, never read or sent, and for placing
+   * the folder of each file sent. The tools answer every such call in a batch
+   * from one roots/list. Defaults to `resolvePath`.
    */
   readonly resolveSetAside?: (localPath: string) => Effect.Effect<string, Error>;
   /** Milliseconds, for the time budget and the status reads. */
@@ -548,6 +549,8 @@ const resolveLinks = (p: string, expected?: readonly LinkHop[]) =>
       }
       const next = path.join(at, part);
       if (!(await fs.lstat(next)).isSymbolicLink()) {
+        // A link was recorded here: the parts left belong to its target, so stop.
+        if (expected?.[links.length]?.at === next) return undefined;
         at = next;
         continue;
       }

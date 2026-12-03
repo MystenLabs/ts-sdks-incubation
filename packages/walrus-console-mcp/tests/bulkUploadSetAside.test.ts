@@ -24,6 +24,8 @@ const touched = vi.hoisted(() => [] as string[]);
 const lstatted = vi.hoisted(() => [] as string[]);
 /** Paths whose `realpath` fails, as a race that removes them would make it. */
 const failRealpath = vi.hoisted(() => new Set<string>());
+/** Runs before each `lstat`, to change the tree at a precise step of a walk. */
+const beforeLstat = vi.hoisted(() => ({ hook: undefined as ((p: string) => void) | undefined }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
@@ -40,6 +42,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const stat = record(real.stat as (p: string, opts?: object) => Promise<unknown>);
   const lstat = (p: string, ...rest: unknown[]) => {
     lstatted.push(String(p));
+    beforeLstat.hook?.(String(p));
     return (real.lstat as (p: string, ...r: unknown[]) => Promise<unknown>)(p, ...rest);
   };
   return { ...real, realpath, stat, lstat, default: { ...real, realpath, stat, lstat } };
@@ -57,6 +60,7 @@ beforeEach(async () => {
   touched.length = 0;
   failRealpath.clear();
   lstatted.length = 0;
+  beforeLstat.hook = undefined;
 });
 
 afterEach(async () => {
@@ -495,6 +499,56 @@ describe("a path set aside for next", () => {
       { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [viaA2] } },
     ]);
   });
+
+  it("stops the check walk where a recorded link has become a folder", async () => {
+    // a -> b -> real when the first file is sent; then b becomes a plain folder.
+    const f = await writeIn(tmp, "real/x/f.txt", "same bytes");
+    await fsReal.link(f, path.join(tmp, "real/x/f2.txt"));
+    await fsReal.symlink(path.join(tmp, "real"), path.join(tmp, "b"));
+    await fsReal.symlink("b", path.join(tmp, "a"));
+    const viaA = path.join(tmp, "a/x/f.txt");
+    const viaA2 = path.join(tmp, "a/x/f2.txt");
+    const { clock, stub } = budgetAfterUpload(1, () => {
+      unlinkSync(path.join(tmp, "b"));
+      mkdirSync(path.join(tmp, "b/x"), { recursive: true });
+      lstatted.length = 0;
+    });
+
+    await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [viaA, viaA2] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    // The parts left after b belong to the link's recorded target, not to b.
+    expect(lstatted.filter((p) => p.startsWith(path.join(tmp, "b") + path.sep))).toEqual([]);
+  });
+
+  it("gives up on a folder name whose links loop, as the operating system does", async () => {
+    // a -> real when the file is resolved; a loops on itself when its folder name is walked.
+    await writeIn(tmp, "real/f.txt");
+    await fsReal.symlink("real", path.join(tmp, "a"));
+    const viaA = path.join(tmp, "a/f.txt");
+    const a = path.join(tmp, "a");
+    let swapped = false;
+    beforeLstat.hook = (p) => {
+      if (p !== a || swapped) return;
+      swapped = true;
+      unlinkSync(a);
+      symlinkSync("a", a);
+    };
+    const stub = makeConsole();
+
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: [viaA] }, sandboxDeps(tmp)),
+      stub.layer,
+    );
+
+    expect(swapped).toBe(true);
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([[viaA, "queued"]]);
+  }, 5_000);
 
   it("is handed back unjudged when a link along its folder name moves, even with the same target", async () => {
     // a -> real when the first file is sent; then a is a folder whose x is a link -> real.
