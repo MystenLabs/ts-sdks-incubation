@@ -20,6 +20,8 @@ import {
  * may be read for it: every path `realpath` and `stat` are given is recorded.
  */
 const touched = vi.hoisted(() => [] as string[]);
+/** Every path `lstat` is given, which the folder-name walk uses. */
+const lstatted = vi.hoisted(() => [] as string[]);
 /** Paths whose `realpath` fails, as a race that removes them would make it. */
 const failRealpath = vi.hoisted(() => new Set<string>());
 
@@ -36,7 +38,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     return (real.realpath as (p: string) => Promise<string>)(p);
   });
   const stat = record(real.stat as (p: string, opts?: object) => Promise<unknown>);
-  return { ...real, realpath, stat, default: { ...real, realpath, stat } };
+  const lstat = (p: string, ...rest: unknown[]) => {
+    lstatted.push(String(p));
+    return (real.lstat as (p: string, ...r: unknown[]) => Promise<unknown>)(p, ...rest);
+  };
+  return { ...real, realpath, stat, lstat, default: { ...real, realpath, stat, lstat } };
 });
 
 const fsReal = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
@@ -50,6 +56,7 @@ beforeEach(async () => {
   outside = await fsReal.realpath(await fsReal.mkdtemp(path.join(os.tmpdir(), "bulk-outside-")));
   touched.length = 0;
   failRealpath.clear();
+  lstatted.length = 0;
 });
 
 afterEach(async () => {
@@ -538,4 +545,42 @@ describe("a path set aside for next", () => {
 
     expect(asked).toBe(1);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "reads a backslash in a folder name as part of the name, not as a separator",
+    async () => {
+      // x\y is one folder; x alone is a link outside.
+      const f = await writeIn(tmp, "x\\y/f.txt", "same bytes");
+      await fsReal.link(f, path.join(tmp, "x\\y", "f2.txt"));
+      await fsReal.symlink(outside, path.join(tmp, "x"));
+      await fsReal.mkdir(path.join(outside, "y"));
+      const linkHome = await fsReal.realpath(
+        await fsReal.mkdtemp(path.join(os.tmpdir(), "bulk-link-home-")),
+      );
+      const linked = path.join(linkHome, "L");
+      await fsReal.symlink(tmp, linked);
+      const viaL = path.join(linked, "x\\y", "f.txt");
+      const viaL2 = path.join(linked, "x\\y", "f2.txt");
+      const { clock, stub } = budgetAfterUpload();
+
+      try {
+        const result = await run(
+          uploadFilesInBulk(
+            { bucketId: BUCKET, localPaths: [viaL, viaL2] },
+            sandboxDeps(tmp, { now: clock.now }),
+          ),
+          stub.layer,
+        );
+
+        expect(touched.filter((p) => p.startsWith(outside))).toEqual([]);
+        expect(lstatted.filter((p) => p.startsWith(outside))).toEqual([]);
+        expect(result.files.map((r) => [r.path, r.state, r.error?.code])).toEqual([
+          [viaL, "queued", undefined],
+          [viaL2, "skipped", "duplicate_path"],
+        ]);
+      } finally {
+        await fsReal.rm(linkHome, { recursive: true, force: true });
+      }
+    },
+  );
 });

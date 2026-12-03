@@ -523,7 +523,9 @@ interface WrittenDir {
 /** As the operating system's loop limit for links in one path. */
 const MAX_LINK_HOPS = 40;
 
-const pathParts = (p: string) => p.split(/[\\/]/).filter((part) => part !== "");
+/** Windows reads both slashes as separators; elsewhere a backslash is part of a name. */
+const PATH_SEPARATORS = path.sep === "\\" ? /[\\/]/ : /\//;
+const pathParts = (p: string) => p.split(PATH_SEPARATORS).filter((part) => part !== "");
 
 /**
  * The links met resolving a path one part at a time, as realpath does, the
