@@ -440,11 +440,12 @@ interface Batch {
   /** Directories the sandbox placed inside the allowed folders in this call. */
   readonly insideDirs: Set<string>;
   /**
-   * The folders, as written, of absolute paths sent in this call, to their real
-   * path then (undefined when it did not resolve). A path set aside below one is
-   * judged at that real path, so a linked prefix (macOS /tmp) is not followed again.
+   * The folders, as written, of absolute paths sent in this call, to the real path
+   * each had then. A path set aside below one is moved to that real path before it
+   * is judged, so a linked prefix (macOS /tmp) is not followed again. Only a real
+   * folder in `insideDirs` makes it inside.
    */
-  readonly writtenDirs: Map<string, string | undefined>;
+  readonly writtenDirs: Map<string, string>;
   readonly rows: BulkFileRow[];
   /** Files queued in this call, newest last, for the status reads. */
   readonly queued: { fileId: string; row: number; size: number; settled: boolean }[];
@@ -503,20 +504,25 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
   };
 };
 
-/** The path below a folder as written in this call, moved to that folder's real path. */
+/**
+ * The path below the longest folder name a file was sent through in this call,
+ * moved to that folder's real path; otherwise the path itself.
+ */
 const throughWrittenDir = (b: Batch, absPath: string) => {
+  let best: { written: string; real: string } | undefined;
   for (const [written, real] of b.writtenDirs) {
-    if (real !== undefined && isWithinRoots(absPath, [written])) {
-      return path.join(real, path.relative(written, absPath));
+    if (isWithinRoots(absPath, [written]) && written.length > (best?.written.length ?? -1)) {
+      best = { written, real };
     }
   }
-  return absPath;
+  return best === undefined ? absPath : path.join(best.real, path.relative(best.written, absPath));
 };
 
 /**
  * The real path of an absolute path, and whether it lies below a directory the
  * sandbox placed inside the allowed folders in this call. Undefined, without
- * reading it, when the path does not lie below one.
+ * reading it, when the path (moved through a folder name a file was sent
+ * through) does not lie below one.
  */
 const realPathInside = Effect.fn("bulkUpload.realPathInside")(function* (
   b: Batch,
@@ -774,14 +780,14 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   // sandbox also resolves an allowed folder itself, whose parent is outside.
   const realDir = path.dirname(resolved.right);
   b.insideDirs.add(realDir);
-  // Its folder as written, once per folder, so a later path written the same way
-  // (a linked prefix, as macOS /tmp is /private/tmp) is judged at the real folder.
-  // A file that is a link in from another folder records that folder's real path,
-  // which lies inside only if the sandbox placed it there too.
+  // Its folder as written, resolved once per folder, so a later path written the
+  // same way (a linked prefix, as macOS /tmp is /private/tmp) is judged at the real
+  // folder. For a file that is a link in from another folder, the folder as written
+  // resolves elsewhere: that real path counts only if a file was sent from it.
   const writtenDir = writtenKey === undefined ? undefined : path.dirname(writtenKey);
   if (writtenDir !== undefined && writtenDir !== realDir && !b.writtenDirs.has(writtenDir)) {
     const realWritten = yield* Effect.either(Effect.tryPromise(() => fs.realpath(writtenDir)));
-    b.writtenDirs.set(writtenDir, realWritten._tag === "Right" ? realWritten.right : undefined);
+    if (realWritten._tag === "Right") b.writtenDirs.set(writtenDir, realWritten.right);
   }
   const identity = fileIdentity(stat.right);
   const owner = identity === undefined ? undefined : duplicateOf([identity]);

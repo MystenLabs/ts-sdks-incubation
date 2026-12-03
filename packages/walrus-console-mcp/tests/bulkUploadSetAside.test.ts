@@ -165,6 +165,7 @@ describe("a path set aside for next", () => {
       { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
     ]);
   });
+
   it("is sent once when written through a linked prefix under another name", async () => {
     await writeIn(tmp, "a.txt", "A");
     await writeIn(tmp, "b.txt", "B");
@@ -218,6 +219,7 @@ describe("a path set aside for next", () => {
       { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
     ]);
   });
+
   it("does not follow a linked prefix again after it is pointed elsewhere", async () => {
     await writeIn(tmp, "a.txt");
     const linkHome = await fsReal.realpath(
@@ -256,5 +258,62 @@ describe("a path set aside for next", () => {
     } finally {
       await fsReal.rm(linkHome, { recursive: true, force: true });
     }
+  });
+
+  it("is judged through the longest folder name a file was sent through", async () => {
+    await writeIn(tmp, "p/real.txt");
+    const g = await writeIn(tmp, "p/q/g.txt", "same bytes");
+    await fsReal.link(g, path.join(tmp, "p/q/h.txt"));
+    await fsReal.mkdir(path.join(tmp, "w1"));
+    await fsReal.symlink(path.join(tmp, "p/real.txt"), path.join(tmp, "w1/lnk.txt"));
+    await fsReal.symlink(path.join(tmp, "p/q"), path.join(tmp, "w1/q"));
+    const lnk = path.join(tmp, "w1/lnk.txt");
+    const viaG = path.join(tmp, "w1/q/g.txt");
+    const viaH = path.join(tmp, "w1/q/h.txt");
+    const clock = testClock();
+    let uploads = 0;
+    // The budget runs out on the second upload, so only the third path is set aside.
+    const stub = makeConsole({
+      onUpload: () => {
+        uploads += 1;
+        if (uploads === 2) clock.advance(BULK_START_BUDGET_MS + 1);
+      },
+    });
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [lnk, viaG, viaH] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state, r.error?.code])).toEqual([
+      [lnk, "queued", undefined],
+      [viaG, "queued", undefined],
+      [viaH, "skipped", "duplicate_path"],
+    ]);
+    expect(result.next).toBeUndefined();
+  });
+
+  it("resolves a folder name once, and only when it is not the real folder", async () => {
+    const linked = path.join(outside, "L");
+    await fsReal.symlink(tmp, linked);
+    const viaLink = await Promise.all(
+      ["a.txt", "b.txt", "c.txt"].map(async (n) => {
+        await writeIn(tmp, n);
+        return path.join(linked, n);
+      }),
+    );
+    const direct = await writeIn(tmp, "d.txt");
+    const stub = makeConsole();
+
+    await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: [...viaLink, direct] }, sandboxDeps(tmp)),
+      stub.layer,
+    );
+
+    expect(touched.filter((p) => p === linked)).toHaveLength(1);
+    expect(touched.filter((p) => p === tmp)).toEqual([]);
   });
 });
