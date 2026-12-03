@@ -104,6 +104,17 @@ describe("checkInWithConsole", () => {
     expect(d.log.mock.calls[0]?.[0]).toContain("ping_console");
   });
 
+  it("logs invisible format characters in the error as a space, not as they are", async () => {
+    const d = deps({
+      call: vi.fn().mockRejectedValue(new Error("bad\u200d\u200dhost\u00adname\ufeffend")),
+    });
+
+    checkInWithConsole(d);
+    await vi.advanceTimersByTimeAsync(CHECK_IN_DELAY_MS);
+
+    expect(d.log.mock.calls[0]?.[0]).toContain("bad host name end");
+  });
+
   it("aborts a call that never answers and says so", async () => {
     const d = deps({ call: hangingCall() });
 

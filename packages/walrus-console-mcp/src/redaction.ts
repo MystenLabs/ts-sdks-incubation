@@ -47,11 +47,18 @@ export const SECRET_ENV_VARS = [
 ] as const;
 
 /**
+ * Directional, control and invisible format characters, and line and paragraph separators: what
+ * text shown to a person must not carry as it is.
+ */
+export const UNSAFE_DISPLAY_CHARS = String.raw`[\p{Bidi_Control}\p{Cc}\p{Cf}\p{Zl}\p{Zp}]`;
+const UNSAFE_DISPLAY_GLOBAL = new RegExp(UNSAFE_DISPLAY_CHARS, "gu");
+
+/**
  * Show identifiers and paths as a single quoted string with directional, control and invisible
  * format characters (zero-width, BOM, tag characters) visible.
  */
 export function quoteForDisplay(value: string): string {
-  return JSON.stringify(value).replace(/[\p{Bidi_Control}\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (control) =>
+  return JSON.stringify(value).replace(UNSAFE_DISPLAY_GLOBAL, (control) =>
     control
       .split("")
       .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)

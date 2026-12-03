@@ -305,14 +305,12 @@ describe("CONSOLE_CREDENTIAL_BUNDLE", () => {
 // could show a name that differs from the one acted on.
 describe("quoteForDisplay and invisible format characters", () => {
   it.each([
-    ["ZERO WIDTH SPACE", "\u200b"],
-    ["BYTE ORDER MARK", "\ufeff"],
-    ["SOFT HYPHEN", "\u00ad"],
-    ["TAG LATIN SMALL LETTER A", "\u{e0061}"],
-    ["LANGUAGE TAG", "\u{e0001}"],
-  ])("shows %s as an escape, not as itself", (name, char) => {
-    const shown = quoteForDisplay(`a${char}b`);
-    expect(shown).not.toContain(char);
-    expect(shown).toMatch(/^"a\\u.*b"$/);
+    ["ZERO WIDTH SPACE", "\u200b", String.raw`"a\u200bb"`],
+    ["BYTE ORDER MARK", "\ufeff", String.raw`"a\ufeffb"`],
+    ["SOFT HYPHEN", "\u00ad", String.raw`"a\u00adb"`],
+    ["TAG LATIN SMALL LETTER A", "\u{e0061}", String.raw`"a\udb40\udc61b"`],
+    ["LANGUAGE TAG", "\u{e0001}", String.raw`"a\udb40\udc01b"`],
+  ])("shows %s as an escape, not as itself", (_name, char, expected) => {
+    expect(quoteForDisplay(`a${char}b`)).toBe(expected);
   });
 });

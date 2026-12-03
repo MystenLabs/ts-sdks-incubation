@@ -19,7 +19,7 @@
  * is offline at launch starts normally; `ping_console` still works afterwards.
  */
 
-import { redactString } from "./redaction.js";
+import { redactString, UNSAFE_DISPLAY_CHARS } from "./redaction.js";
 
 /** Same bound as `ping_console`'s check, so a silent Console cannot hold a fiber. */
 export const CHECK_IN_TIMEOUT_MS = 10_000;
@@ -41,9 +41,12 @@ export interface CheckInDeps {
 
 let started = false;
 
+/** A run of characters a log line must not carry as they are. */
+const UNSAFE_RUN = new RegExp(`${UNSAFE_DISPLAY_CHARS}+`, "gu");
+
 function checkInErrorMessage(error: unknown): string {
   const message = redactString(error instanceof Error ? error.message : String(error));
-  return message.replace(/[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").slice(0, 500);
+  return message.replace(UNSAFE_RUN, " ").slice(0, 500);
 }
 
 /** Starts the check-in at most once per process. Returns without waiting for it. */
