@@ -1,4 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync,
+  constants as fsConstants,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +28,7 @@ import {
   resolvePathWithinRoots,
   rootsToDirs,
   readFileWithinRoot,
+  readFileWithinRootAsync,
   splitAllowedDirList,
   toRealPath,
   toRealPathAsync,
@@ -807,6 +819,45 @@ describe("readFileWithinRoot — reading the file that was validated", () => {
     expect(readFileWithinRoot(target, { maxBytes: 1024, label: "Source" })).toEqual(
       Buffer.from("payload"),
     );
+  });
+
+  // A FIFO with no writer would hold a blocking open forever, and with it the transfer
+  // lock every later upload and download waits on.
+  describe.skipIf(process.platform === "win32")("a FIFO in place of the file", () => {
+    let fifo: string;
+
+    beforeEach(() => {
+      fifo = join(dir, "pipe");
+      execFileSync("mkfifo", [fifo]);
+    });
+
+    afterEach(() => {
+      // Frees a read the fix did not stop, so a failing run still ends.
+      try {
+        closeSync(openSync(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK));
+      } catch {
+        // No reader left: nothing to free.
+      }
+    });
+
+    it("is refused at once by the async read, not waited on", async () => {
+      const read = readFileWithinRootAsync(fifo, { maxBytes: 1024, label: "Source" });
+      const outcome = await Promise.race([
+        read.then(
+          () => "read",
+          (e: Error) => e.message,
+        ),
+        new Promise((r) => setTimeout(() => r("still waiting"), 1000)),
+      ]);
+
+      expect(outcome).toMatch(/is not a regular file/);
+    });
+
+    it("is refused at once by the sync read", () => {
+      expect(() => readFileWithinRoot(fifo, { maxBytes: 1024, label: "Source" })).toThrow(
+        /is not a regular file/,
+      );
+    });
   });
 
   it("refuses to read through a symlink swapped in after validation", () => {

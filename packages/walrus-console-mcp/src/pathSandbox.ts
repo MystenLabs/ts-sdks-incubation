@@ -763,6 +763,13 @@ async function listRootDirs(
 }
 
 /**
+ * Read-only, never through a final symlink, and without waiting on a FIFO or device whose
+ * blocking open would never return: the descriptor's `fstat` then refuses it as not a regular
+ * file. `O_NONBLOCK` does not change how a regular file reads; Windows has none of these.
+ */
+const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
+
+/**
  * Read a file that `resolvePathWithinRoots` has already vetted, re-checking
  * containment at the moment of the open.
  *
@@ -796,7 +803,7 @@ export function readFileWithinRoot(
     // LongPathsEnabled policy — see the identical reasoning on `forFs` in
     // src/atomicWrite.ts. `realPath` itself (used in every message below)
     // stays the plain, already-validated spelling.
-    fd = openSync(toNamespacedPath(realPath), constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(toNamespacedPath(realPath), READ_FLAGS);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ELOOP") {
@@ -845,10 +852,7 @@ export async function readFileWithinRootAsync(
 ): Promise<Buffer> {
   let handle: Awaited<ReturnType<typeof openFileAsync>>;
   try {
-    handle = await openFileAsync(
-      toNamespacedPath(realPath),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    );
+    handle = await openFileAsync(toNamespacedPath(realPath), READ_FLAGS);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ELOOP") {
