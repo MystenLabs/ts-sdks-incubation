@@ -997,8 +997,7 @@ server.registerTool(
       "`next`, only when it is written as an earlier path was, or both it, as written, and its " +
       "real path lie below the directory or below a folder this call took a file from (under " +
       "either name of that folder). A file reached again through a subdirectory handed back in " +
-      "`next` " +
-      "can be uploaded again. Up to " +
+      "`next` can be uploaded again. Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +
       "reach comes back in `next` as an upload_dir call with asSubfolder and the same recursive; " +

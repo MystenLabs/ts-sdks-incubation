@@ -352,10 +352,10 @@ reached again through a subdirectory handed back in `next` can be uploaded again
 link sent before the budget ran out, and its target in a subdirectory not reached. A subdirectory
 whose subfolder cannot be made (a name Console refuses or one with a directional, control or
 invisible format character or a line break, a file holding the name, the folder limit) is reported
-in `folders` with `filesNotUploaded`, and not renamed; its files never go to another folder. Below a name Console
-refuses, the tree is still read to count those files (under the 10,000-entry limit, not the file
-and subdirectory limits), and hidden or skipped entries there are listed too. After the folder
-limit, a subfolder that already exists still takes its files.
+in `folders` with `filesNotUploaded`, and not renamed; its files never go to another folder.
+Below a name Console refuses, the tree is still read to count those files (under the 10,000-entry
+limit, not the file and subdirectory limits), and hidden or skipped entries there are listed too.
+After the folder limit, a subfolder that already exists still takes its files.
 
 A name taken in the destination folder, by a file or a subfolder, is stored with a ` (n)` suffix,
 and the row's `name` and `renamedFrom` show it. A name a file in another folder of the bucket

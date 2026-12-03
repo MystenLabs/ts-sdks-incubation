@@ -856,13 +856,17 @@ describe("readFileWithinRoot — reading the file that was validated", () => {
     it("is refused at once by the sync read", () => {
       // A writer arriving later frees a blocking open, so a broken fix fails the time check
       // instead of holding the worker's only thread, where no test timeout can reach it.
-      const writer = spawn("sh", ["-c", 'sleep 2; exec 3>"$0"', fifo], { stdio: "ignore" });
+      const writerDelaySeconds = 2;
+      const writer = spawn("sh", ["-c", `sleep ${writerDelaySeconds}; exec 3>"$0"`, fifo], {
+        stdio: "ignore",
+      });
+      writer.on("error", () => {});
       try {
-        const started = Date.now();
+        const started = performance.now();
         expect(() => readFileWithinRoot(fifo, { maxBytes: 1024, label: "Source" })).toThrow(
           /is not a regular file/,
         );
-        expect(Date.now() - started).toBeLessThan(1000);
+        expect(performance.now() - started).toBeLessThan((writerDelaySeconds * 1000) / 2);
       } finally {
         writer.kill();
       }
