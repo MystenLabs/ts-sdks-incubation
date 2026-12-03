@@ -158,12 +158,14 @@ const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
  *     would toggle cmd's quote state and the `&` would become a command
  *     separator.
  *
- * This is qntm's original, NOT what cross-spawn does today. cross-spawn 7.0.6
- * replaced the greedy `(\\*)` with a lazy lookahead to avoid a ReDoS, and that
- * mangles every run of two or more backslashes before a quote or the end of the
- * argument. Do not "align" this with cross-spawn. The greedy form is quadratic
- * on a pathological run of backslashes, which is unreachable here: the
- * arguments are a pinned package spec, env-derived paths, and fixed CLI flags.
+ * This is qntm's original regex form. cross-spawn 7.0.6 replaced the greedy
+ * `(\\*)` with a lazy lookahead to avoid a ReDoS, which mangled every run of two
+ * or more backslashes before a quote or the end of the argument; 7.1 went back to
+ * qntm's rules with a linear loop, and escapes `%` differently (`%%cd:~,%`
+ * rather than a caret). Do not "align" this with any cross-spawn release without
+ * re-running the Windows tests. The greedy form is quadratic on a pathological
+ * run of backslashes, which is unreachable here: the arguments are a pinned
+ * package spec, env-derived paths, and fixed CLI flags.
  *
  * cross-spawn double-escapes only for `node_modules/.bin/*.cmd`. Doing it for
  * every batch file is right for the targets here: `npm.cmd` and npm's cmd-shim
