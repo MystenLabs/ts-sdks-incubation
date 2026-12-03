@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   closeSync,
   constants as fsConstants,
@@ -854,9 +854,18 @@ describe("readFileWithinRoot — reading the file that was validated", () => {
     });
 
     it("is refused at once by the sync read", () => {
-      expect(() => readFileWithinRoot(fifo, { maxBytes: 1024, label: "Source" })).toThrow(
-        /is not a regular file/,
-      );
+      // A writer arriving later frees a blocking open, so a broken fix fails the time check
+      // instead of holding the worker's only thread, where no test timeout can reach it.
+      const writer = spawn("sh", ["-c", 'sleep 2; exec 3>"$0"', fifo], { stdio: "ignore" });
+      try {
+        const started = Date.now();
+        expect(() => readFileWithinRoot(fifo, { maxBytes: 1024, label: "Source" })).toThrow(
+          /is not a regular file/,
+        );
+        expect(Date.now() - started).toBeLessThan(1000);
+      } finally {
+        writer.kill();
+      }
     });
   });
 
