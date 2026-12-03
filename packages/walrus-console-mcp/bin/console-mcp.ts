@@ -834,11 +834,22 @@ server.registerTool(
 // the client for its roots again, so a narrower answer applies at once, until a roots/list
 // fails: from then on the call stops asking and keeps the last answer (or the failure,
 // when none came) to its end, so a client that never answers costs one timeout per call.
-// A relative path set aside for `next` is only compared with the files already seen, so
-// one answer serves them all: at most one more roots/list per call.
+// A relative path set aside for `next`, and the folder of each file sent (to place it
+// inside the allowed folders), are only compared with the files already seen, so one
+// answer serves them all: the last one a sent path got, or else one more roots/list.
 const bulkDeps = (): BulkDeps => {
-  const roots = rememberRoots(server.server, { askAfterFailure: false });
-  const settled = settledRoots(roots);
+  let latest: Awaited<ReturnType<RootsCapableServer["listRoots"]>> | undefined;
+  const remembered = rememberRoots(server.server, { askAfterFailure: false });
+  const roots: RootsCapableServer = {
+    getClientCapabilities: () => remembered.getClientCapabilities(),
+    listRoots: async (params, options) => (latest = await remembered.listRoots(params, options)),
+  };
+  const asked = settledRoots(remembered);
+  const settled: RootsCapableServer = {
+    getClientCapabilities: () => remembered.getClientCapabilities(),
+    listRoots: (params, options) =>
+      latest !== undefined ? Promise.resolve(latest) : asked.listRoots(params, options),
+  };
   const resolveWith = (from: RootsCapableServer) => (localPath: string) =>
     Effect.tryPromise({
       try: () => resolvePathWithinRoots(from, localPath, "Source"),

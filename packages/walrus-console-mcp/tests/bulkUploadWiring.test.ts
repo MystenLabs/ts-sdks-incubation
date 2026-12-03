@@ -225,8 +225,9 @@ describe("upload_files and upload_dir handlers", { timeout: 60_000 }, () => {
     const body = json(result);
     expect(body.stopped?.code).toBe("upload_policy_no_policy");
     expect(body.summary.notSent).toBe(4);
-    // One for a.txt, which met the stop, and one for the three set aside after it.
-    expect(rootsAsked.count).toBe(2);
+    // One for a.txt, which met the stop; the three set aside after it, and a.txt's
+    // folder, are judged with that same answer.
+    expect(rootsAsked.count).toBe(1);
   });
 
   it("upload_files passes names on, so the call it hands back keeps them", async () => {

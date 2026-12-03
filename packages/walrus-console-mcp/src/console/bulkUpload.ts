@@ -439,9 +439,11 @@ interface Batch {
   readonly seen: Map<string, string>;
   /** Directories the sandbox placed inside the allowed folders in this call. */
   readonly insideDirs: Set<string>;
+  /** Folders of sent files already given to the sandbox to place, placed or not. */
+  readonly placedDirs: Set<string>;
   /**
    * The folders, as written, of absolute paths sent in this call, to the real path
-   * each had then and the links along the name; null when it could not be read. A
+   * each had then and the links met resolving it; null when it could not be read. A
    * path set aside below one is moved to that real path before it is judged, so a
    * linked prefix (macOS /tmp) is not followed again, but only while those links
    * still point where they did. Only a real folder in `insideDirs` makes it inside.
@@ -494,6 +496,7 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
     fundingCeiling: undefined,
     seen: new Map(),
     insideDirs: new Set(),
+    placedDirs: new Set(),
     writtenDirs: new Map(),
     rows: [],
     queued: [],
@@ -505,34 +508,57 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
   };
 };
 
-/** A folder name a file was sent through: its real path then, and its link trail. */
-interface WrittenDir {
-  readonly real: string;
-  readonly trail: readonly string[];
+/** A link met while resolving a path: where it is, and the target it holds. */
+interface LinkHop {
+  readonly at: string;
+  readonly to: string;
 }
 
-/** A path and each folder above it, from the filesystem root down. */
-const withAncestors = (p: string): string[] => {
-  const up = path.dirname(p);
-  return up === p ? [p] : [...withAncestors(up), p];
-};
+/** A folder name a file was sent through: its real path then, and the links met resolving it. */
+interface WrittenDir {
+  readonly real: string;
+  readonly links: readonly LinkHop[];
+}
+
+/** As the operating system's loop limit for links in one path. */
+const MAX_LINK_HOPS = 40;
+
+const pathParts = (p: string) => p.split(/[\\/]/).filter((part) => part !== "");
 
 /**
- * The link trail of a folder name: for each part of the name from the root
- * down, the target of a link or "" for anything else, read without following
- * that part. With `expected`, it stops at the first part that differs and
- * gives undefined, so nothing past a re-pointed link is read. Earlier parts are
- * followed, as the sandbox followed them when a file was sent through the name.
+ * The links met resolving a path one part at a time, as realpath does, the
+ * links inside a link's target included. With `expected`, a link is followed
+ * only when it is the next one recorded, at the same place with the same
+ * target, and the first difference gives undefined: nothing is read anywhere
+ * the recorded resolution did not go. So a link re-pointed anywhere along the
+ * way, even one reached only through another link's target, stops it there.
  */
-const readTrail = (dir: string, expected?: readonly string[]) =>
+const resolveLinks = (p: string, expected?: readonly LinkHop[]) =>
   Effect.tryPromise(async () => {
-    const trail: string[] = [];
-    for (const [i, part] of withAncestors(dir).entries()) {
-      const entry = (await fs.lstat(part)).isSymbolicLink() ? await fs.readlink(part) : "";
-      if (expected !== undefined && entry !== expected[i]) return undefined;
-      trail.push(entry);
+    const links: LinkHop[] = [];
+    let at = path.parse(p).root;
+    const rest = pathParts(p.slice(at.length));
+    for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
+      if (part === ".") continue;
+      if (part === "..") {
+        at = path.dirname(at);
+        continue;
+      }
+      const next = path.join(at, part);
+      if (!(await fs.lstat(next)).isSymbolicLink()) {
+        at = next;
+        continue;
+      }
+      const to = await fs.readlink(next);
+      const want = expected?.[links.length];
+      if (expected !== undefined && (want?.at !== next || want.to !== to)) return undefined;
+      if (links.length === MAX_LINK_HOPS) return undefined;
+      links.push({ at: next, to });
+      if (path.isAbsolute(to)) at = path.parse(to).root;
+      rest.unshift(...pathParts(path.isAbsolute(to) ? to.slice(at.length) : to));
     }
-    return trail;
+    if (expected !== undefined && links.length !== expected.length) return undefined;
+    return links;
   }).pipe(Effect.orElseSucceed(() => undefined));
 
 /**
@@ -550,7 +576,7 @@ const throughWrittenDir = Effect.fn("bulkUpload.throughWrittenDir")(function* (
     if (written.length > (best?.written.length ?? -1)) best = { written, dir };
   }
   if (best === undefined) return absPath;
-  if ((yield* readTrail(best.written, best.dir.trail)) === undefined) return undefined;
+  if ((yield* resolveLinks(best.written, best.dir.links)) === undefined) return undefined;
   return path.join(best.dir.real, path.relative(best.written, absPath));
 });
 
@@ -815,9 +841,11 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   // Only once it is a file: a file lies strictly below an allowed folder, but the
   // sandbox also resolves an allowed folder itself, whose parent is outside. An
   // allowed folder swapped for a file after it was resolved passes that test, so
-  // the folder is placed inside only when the sandbox resolves it there too.
+  // the folder is placed inside only when the sandbox resolves it there too. A real
+  // folder below one already inside is inside; the parent of an allowed folder never is.
   const realDir = path.dirname(resolved.right);
-  if (!b.insideDirs.has(realDir)) {
+  if (!isWithinRoots(realDir, [...b.insideDirs]) && !b.placedDirs.has(realDir)) {
+    b.placedDirs.add(realDir);
     const placed = yield* Effect.either((b.deps.resolveSetAside ?? b.deps.resolvePath)(realDir));
     if (placed._tag === "Right") b.insideDirs.add(placed.right);
   }
@@ -827,11 +855,11 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   // resolves elsewhere: that real path counts only if a file was sent from it.
   const writtenDir = writtenKey === undefined ? undefined : path.dirname(writtenKey);
   if (writtenDir !== undefined && writtenDir !== realDir && !b.writtenDirs.has(writtenDir)) {
+    const links = yield* resolveLinks(writtenDir);
     const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(writtenDir)));
-    const trail = real._tag === "Right" ? yield* readTrail(writtenDir) : undefined;
     b.writtenDirs.set(
       writtenDir,
-      real._tag === "Right" && trail !== undefined ? { real: real.right, trail } : null,
+      real._tag === "Right" && links !== undefined ? { real: real.right, links } : null,
     );
   }
   const identity = fileIdentity(stat.right);

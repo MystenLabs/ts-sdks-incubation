@@ -1,4 +1,4 @@
-import { renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Effect } from "effect";
@@ -431,5 +431,111 @@ describe("a path set aside for next", () => {
     );
 
     expect(touched.filter((p) => p === linked)).toHaveLength(1);
+  });
+
+  it("does not go through a link reached by another link after it is pointed outside", async () => {
+    // a -> b -> real: the link re-pointed is not in the folder name as written.
+    const f = await writeIn(tmp, "real/x/f.txt", "same bytes");
+    await fsReal.link(f, path.join(tmp, "real/x/f2.txt"));
+    await fsReal.symlink(path.join(tmp, "real"), path.join(tmp, "b"));
+    await fsReal.symlink("b", path.join(tmp, "a"));
+    // Outside, a folder by the same name: whether it exists must not change any row.
+    await fsReal.mkdir(path.join(outside, "x"));
+    const viaA = path.join(tmp, "a/x/f.txt");
+    const viaA2 = path.join(tmp, "a/x/f2.txt");
+    const { clock, stub } = budgetAfterUpload(1, () => {
+      unlinkSync(path.join(tmp, "b"));
+      symlinkSync(outside, path.join(tmp, "b"));
+    });
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [viaA, viaA2] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([[viaA, "queued"]]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [viaA2] } },
+    ]);
+  });
+
+  it("is handed back unjudged when a link in its folder name is replaced by a folder", async () => {
+    // a -> b -> real when the first file is sent; then b becomes a plain folder.
+    const f = await writeIn(tmp, "real/x/f.txt", "same bytes");
+    await fsReal.link(f, path.join(tmp, "real/x/f2.txt"));
+    await fsReal.symlink(path.join(tmp, "real"), path.join(tmp, "b"));
+    await fsReal.symlink("b", path.join(tmp, "a"));
+    const viaA = path.join(tmp, "a/x/f.txt");
+    const viaA2 = path.join(tmp, "a/x/f2.txt");
+    const { clock, stub } = budgetAfterUpload(1, () => {
+      unlinkSync(path.join(tmp, "b"));
+      mkdirSync(path.join(tmp, "b/x"), { recursive: true });
+      writeFileSync(path.join(tmp, "b/x/f2.txt"), "another file");
+    });
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [viaA, viaA2] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [viaA2] } },
+    ]);
+  });
+
+  it("is handed back unjudged when a link along its folder name moves, even with the same target", async () => {
+    // a -> real when the first file is sent; then a is a folder whose x is a link -> real.
+    const f = await writeIn(tmp, "real/x/f.txt", "same bytes");
+    await fsReal.link(f, path.join(tmp, "real/x/f2.txt"));
+    await fsReal.symlink("real", path.join(tmp, "a"));
+    const viaA = path.join(tmp, "a/x/f.txt");
+    const viaA2 = path.join(tmp, "a/x/f2.txt");
+    const { clock, stub } = budgetAfterUpload(1, () => {
+      unlinkSync(path.join(tmp, "a"));
+      mkdirSync(path.join(tmp, "a/real/x"), { recursive: true });
+      writeFileSync(path.join(tmp, "a/real/x/f2.txt"), "another file");
+      symlinkSync("real", path.join(tmp, "a/x"));
+    });
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [viaA, viaA2] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [viaA2] } },
+    ]);
+  });
+
+  it("asks the sandbox to place a folder once, even when it refuses", async () => {
+    const files = await Promise.all(["a.txt", "b.txt", "c.txt"].map((n) => writeIn(tmp, n)));
+    const base = sandboxDeps(tmp);
+    let asked = 0;
+    const stub = makeConsole();
+
+    await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: files },
+        {
+          ...base,
+          resolveSetAside: (p) => {
+            if (p === tmp) asked += 1;
+            return Effect.fail(new Error(`${p} is refused.`));
+          },
+        },
+      ),
+      stub.layer,
+    );
+
+    expect(asked).toBe(1);
   });
 });
