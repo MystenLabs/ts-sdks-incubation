@@ -7,6 +7,7 @@ import {
   rememberRoots,
   resolveDownloadDestWithinRoots,
   type RootsCapableServer,
+  settledRoots,
 } from "../src/pathSandbox.js";
 
 let root: string;
@@ -117,5 +118,26 @@ describe("a bulk call's roots after a failed roots/list", () => {
       ).rejects.toThrow(/cannot be used/);
     }
     expect(asked.count).toBe(1);
+  });
+});
+
+describe("settledRoots, for checks that never read or send a file", () => {
+  it("asks once and gives that answer to every later request", async () => {
+    let asked = 0;
+    const inner = client(workspace, other);
+    const roots = settledRoots({
+      getClientCapabilities: inner.getClientCapabilities,
+      listRoots: (params, options) => {
+        asked += 1;
+        return inner.listRoots(params, options);
+      },
+    });
+
+    for (let i = 0; i < 3; i++) {
+      await expect(
+        resolveDownloadDestWithinRoots(roots, "out.txt", "Destination", {}),
+      ).resolves.toBe(join(workspace, "out.txt"));
+    }
+    expect(asked).toBe(1);
   });
 });

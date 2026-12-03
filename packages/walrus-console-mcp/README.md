@@ -345,7 +345,8 @@ no longer resolves goes back unjudged. `next` itself is checked by the sandbox o
 allowed folders. A link to a file is uploaded under the link's own name, unless the file is in the
 same directory: the file then keeps its own name and the link is skipped as a duplicate. A file
 reached twice in one call is uploaded once; for a file handed back in `next`, that holds only when
-its real path lies below the directory or below one this call has already sent from. A file reached
+it is written as an earlier path was, or written below the directory or below a folder this call
+already sent a file from. A file reached
 again through a subdirectory handed back in `next` can be uploaded again: for example, a link sent
 before the budget ran out, and its target in a subdirectory not reached. A subdirectory whose
 subfolder cannot be made (a name Console refuses or one with a directional, control or invisible

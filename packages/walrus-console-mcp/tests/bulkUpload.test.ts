@@ -79,6 +79,20 @@ const subtree = (localPath: string, folderId?: string, recursive = true): BulkNe
   },
 });
 
+/** Spends the time budget on the first upload only, so a later `next` call sends freely. */
+const budgetAfterFirstUpload = () => {
+  const clock = testClock();
+  let first = true;
+  const stub = makeConsole({
+    onUpload: () => {
+      if (!first) return;
+      first = false;
+      clock.advance(BULK_START_BUDGET_MS + 1);
+    },
+  });
+  return { clock, stub };
+};
+
 /** Sends one call from `next` exactly as given, the way an agent would. */
 const sendAsGiven = (
   call: BulkNextCall,
@@ -1638,15 +1652,7 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   // A file set aside for `next` is checked against the call's seen set, so `[a, b, a]`
   // cut after `a` does not hand `a` back and following `next` stores it once.
   it("a path listed twice and cut by the time budget is stored once after next", async () => {
-    const clock = testClock();
-    let first = true;
-    const stub = makeConsole({
-      onUpload: () => {
-        if (!first) return;
-        first = false;
-        clock.advance(BULK_START_BUDGET_MS + 1);
-      },
-    });
+    const { clock, stub } = budgetAfterFirstUpload();
     const a = await write("a.txt");
     const b = await write("b.txt");
 
@@ -1662,8 +1668,7 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   });
 
   it("a relative path listed twice and cut by the time budget is stored once after next", async () => {
-    const clock = testClock();
-    const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
+    const { clock, stub } = budgetAfterFirstUpload();
     await write("a.txt");
     await write("b.txt");
 
@@ -1761,25 +1766,22 @@ describe("a file named twice, an accepted upload without an id, and folder listi
 
   // A 202 whose body names no file is an accepted upload. Its row is the "may be stored,
   // do not send again" row an unanswered upload gets, not a plain http_202 failure.
-  it("an accepted upload with no readable file id gets the unanswered upload's row", async () => {
-    const realError = await acceptedWithoutReceipt();
-    const rowFor = async (error: unknown) => {
-      const stub = makeConsole({ failUpload: { "b.txt": () => error } });
-      const paths = [await write("a.txt"), await write("b.txt")];
-      const result = await run(
-        uploadFilesInBulk({ bucketId: BUCKET, localPaths: paths }, deps()),
-        stub.layer,
-      );
-      return result.files.find((r) => r.path === paths[1]);
-    };
+  it("an accepted upload with no readable file id is upload_unconfirmed, and the batch goes on", async () => {
+    const accepted = await acceptedWithoutReceipt();
+    const stub = makeConsole({ failUpload: { "a.txt": () => accepted } });
+    const paths = [await write("a.txt"), await write("b.txt")];
 
-    const accepted = await rowFor(realError);
-    const unanswered = await rowFor(
-      new ConsoleApiError({ message: "Multipart upload failed", noAnswer: true }),
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: paths }, deps()),
+      stub.layer,
     );
 
-    expect(unanswered?.error?.code).toBe("upload_unconfirmed");
-    expect(accepted?.error?.code).toBe(unanswered?.error?.code);
+    expect(result.files.map((r) => [r.state, r.error?.code])).toEqual([
+      ["failed", "upload_unconfirmed"],
+      ["queued", undefined],
+    ]);
+    expect(result.stopped).toBeUndefined();
+    expect(result.next).toBeUndefined();
   });
 
   // A folder this call just created has no subfolders, so it is not listed before its own
@@ -1792,6 +1794,202 @@ describe("a file named twice, an accepted upload without an id, and folder listi
 
     expect(stub.creates.map((c) => c.name)).toEqual(["l1", "l2", "l3"]);
     expect(stub.lists()).toBe(1);
+  });
+
+  it("does not report a Console 500 coded internal_error as this server's own error", async () => {
+    const stub = makeConsole({
+      failUpload: {
+        "a.txt": () =>
+          new ConsoleApiError({
+            message: "Upload failed with status 500: Something went wrong upstream.",
+            status: 500,
+            code: "internal_error",
+          }),
+      },
+    });
+    const paths = await Promise.all(["a.txt", "b.txt"].map((n) => write(n)));
+
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: paths }, deps()),
+      stub.layer,
+    );
+
+    expect(result.next?.[0]?.arguments).toMatchObject({ localPaths: paths });
+    expect(result.note).not.toMatch(/This MCP server hit an unexpected error/);
+    expect(result.note).toMatch(/may have stored.*list_files/s);
+  });
+
+  it("names the copy sent on every later hard link's row, not a skipped one", async () => {
+    const stub = makeConsole();
+    const one = await write("one.txt", "same bytes");
+    const two = at("two.txt");
+    await fs.link(one, two);
+
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: [one, two, two] }, deps()),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => r.state)).toEqual(["queued", "skipped", "skipped"]);
+    expect(result.files[2]?.error?.message).toContain(`same file as ${one},`);
+  });
+
+  it("a path written through a linked prefix, listed twice and cut by the budget, is stored once after next", async () => {
+    const { clock, stub } = budgetAfterFirstUpload();
+    await write("a.txt");
+    await write("b.txt");
+    const linked = `${tmp}-linked`;
+    await fs.symlink(tmp, linked);
+    try {
+      const a = path.join(linked, "a.txt");
+      const b = path.join(linked, "b.txt");
+
+      const result = await run(
+        uploadFilesInBulk({ bucketId: BUCKET, localPaths: [a, b, a] }, deps({ now: clock.now })),
+        stub.layer,
+      );
+      for (const call of result.next ?? []) {
+        await sendAsGiven(call, stub.layer, { now: clock.now });
+      }
+
+      expect(result.files.map((r) => [r.path, r.state])).toEqual([
+        [a, "queued"],
+        [a, "skipped"],
+      ]);
+      expect(stub.uploads.filter((u) => u.name === "a.txt")).toHaveLength(1);
+    } finally {
+      await fs.rm(linked, { force: true });
+    }
+  });
+
+  it("a linked-prefix path skipped as a duplicate still marks its spelling, so a later one is not stored again", async () => {
+    const clock = testClock();
+    let uploads = 0;
+    // The second upload (b) spends the budget, so only the last path is set aside.
+    const stub = makeConsole({
+      onUpload: () => {
+        if (++uploads === 2) clock.advance(BULK_START_BUDGET_MS + 1);
+      },
+    });
+    const a = await write("a.txt");
+    const b = await write("b.txt");
+    const linked = `${tmp}-linked2`;
+    await fs.symlink(tmp, linked);
+    try {
+      const viaLink = path.join(linked, "a.txt");
+
+      const result = await run(
+        uploadFilesInBulk(
+          { bucketId: BUCKET, localPaths: [a, viaLink, b, viaLink] },
+          deps({ now: clock.now }),
+        ),
+        stub.layer,
+      );
+      for (const call of result.next ?? []) {
+        await sendAsGiven(call, stub.layer, { now: clock.now });
+      }
+
+      expect(stub.uploads.filter((u) => u.name === "a.txt")).toHaveLength(1);
+    } finally {
+      await fs.rm(linked, { force: true });
+    }
+  });
+
+  it("a relative path written twice is two files when the roots changed between them", async () => {
+    const stub = makeConsole();
+    const one = await write("one/x.txt", "first");
+    const two = await write("two/x.txt", "second");
+    let calls = 0;
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: ["x.txt", "x.txt"] },
+        deps({ resolvePath: () => Effect.succeed(calls++ === 0 ? one : two) }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => r.state)).toEqual(["queued", "queued"]);
+  });
+
+  it("upload_dir checks a file it set aside against the directory itself, not only where files were sent from", async () => {
+    const clock = testClock();
+    const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
+    const target = await write("only-links/sub/t.txt", "same bytes");
+    await fs.mkdir(at("only-links/other"));
+    await fs.link(target, at("only-links/other/x.txt"));
+    await fs.symlink(target, at("only-links/alink.txt"));
+    await fs.symlink(at("only-links/other/x.txt"), at("only-links/blink.txt"));
+
+    const result = await run(
+      uploadDirectory(dir("only-links", { recursive: false }), deps({ now: clock.now })),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      ["alink.txt", "queued"],
+      ["blink.txt", "skipped"],
+    ]);
+    expect(result.next).toBeUndefined();
+  });
+
+  it("a relative link to a file sent earlier, cut by the budget, is not set aside again", async () => {
+    const clock = testClock();
+    const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
+    await write("a.txt");
+    await write("b.txt");
+    await fs.symlink(at("a.txt"), at("alias.txt"));
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: ["a.txt", "b.txt", "alias.txt"] },
+        deps({ now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      ["a.txt", "queued"],
+      ["alias.txt", "skipped"],
+    ]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: ["b.txt"] } },
+    ]);
+  });
+
+  it("resolves a relative path set aside with the set-aside resolver, not the sending one", async () => {
+    const clock = testClock();
+    const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
+    await Promise.all(["a.txt", "b.txt", "c.txt", "d.txt"].map((n) => write(n)));
+    const sandbox = deps({ now: clock.now });
+    let sending = 0;
+    let setAside = 0;
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: ["a.txt", "b.txt", "c.txt", "d.txt", "./a.txt"] },
+        {
+          ...sandbox,
+          resolvePath: (p) => {
+            sending += 1;
+            return sandbox.resolvePath(p);
+          },
+          resolveSetAside: (p) => {
+            setAside += 1;
+            return sandbox.resolvePath(p);
+          },
+        },
+      ),
+      stub.layer,
+    );
+
+    expect(sending).toBe(1);
+    // b, c, d and "./a.txt": a relative path set aside always goes to this resolver.
+    expect(setAside).toBe(4);
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      ["a.txt", "queued"],
+      ["./a.txt", "skipped"],
+    ]);
   });
 });
 

@@ -139,6 +139,8 @@ import {
 } from "../src/elicitation";
 import {
   rememberRoots,
+  type RootsCapableServer,
+  settledRoots,
   resolveDownloadDestWithinRoots,
   resolvePathWithinRoots,
   selectAllowedDirs,
@@ -832,15 +834,17 @@ server.registerTool(
 // the client for its roots again, so a narrower answer applies at once, until a roots/list
 // fails: from then on the call stops asking and keeps the last answer (or the failure,
 // when none came) to its end, so a client that never answers costs one timeout per call.
+// A relative path set aside for `next` is only compared with the files already seen, so
+// one answer serves them all: at most one more roots/list per call.
 const bulkDeps = (): BulkDeps => {
   const roots = rememberRoots(server.server, { askAfterFailure: false });
-  return {
-    resolvePath: (localPath) =>
-      Effect.tryPromise({
-        try: () => resolvePathWithinRoots(roots, localPath, "Source"),
-        catch: (e) => (e instanceof Error ? e : new Error(String(e))),
-      }),
-  };
+  const settled = settledRoots(roots);
+  const resolveWith = (from: RootsCapableServer) => (localPath: string) =>
+    Effect.tryPromise({
+      try: () => resolvePathWithinRoots(from, localPath, "Source"),
+      catch: (e) => (e instanceof Error ? e : new Error(String(e))),
+    });
+  return { resolvePath: resolveWith(roots), resolveSetAside: resolveWith(settled) };
 };
 
 const BULK_ROWS_DESCRIPTION =
@@ -989,8 +993,8 @@ server.registerTool(
       "name, unless the file is in the same directory: the file then keeps its own name and " +
       "the link is skipped as a duplicate. A file reached twice in one call is uploaded once; " +
       "for a file handed back in " +
-      "`next`, only when its real path lies below the directory or below one this call has " +
-      "already sent from. A file reached again through a subdirectory handed back in `next` " +
+      "`next`, only when it is written as an earlier path was, or written below the directory " +
+      "or below a folder this call already sent a file from. A file reached again through a subdirectory handed back in `next` " +
       "can be uploaded again. Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +

@@ -219,6 +219,19 @@ export function rememberRoots(
 }
 
 /**
+ * Asks once, then answers every later request with that first answer, or its failure: a
+ * failed first request is not asked again, so it costs one timeout per call. For checks that
+ * only compare paths and never read or send a file, where one answer per call is enough.
+ */
+export function settledRoots(server: RootsCapableServer): RootsCapableServer {
+  let first: Promise<{ readonly roots: readonly Root[] }> | undefined;
+  return {
+    getClientCapabilities: () => server.getClientCapabilities(),
+    listRoots: (params, options) => (first ??= server.listRoots(params, options)),
+  };
+}
+
+/**
  * Convert MCP roots to absolute directory paths. Only `file:` URIs are
  * meaningful for local sandboxing; any other scheme is ignored.
  */
@@ -254,7 +267,11 @@ export function isWithinRoots(candidate: string, rootDirs: readonly string[]): b
   return false;
 }
 
-function fileIdentity(stat: BigIntStats): string | undefined {
+/**
+ * Device and inode, so two hard links to one file are one file. A file system that reports no
+ * inode (0) gives none, and the path alone must tell files apart.
+ */
+export function fileIdentity(stat: BigIntStats): string | undefined {
   return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
 }
 

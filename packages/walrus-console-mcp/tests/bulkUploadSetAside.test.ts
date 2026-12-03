@@ -150,4 +150,24 @@ describe("a path set aside for next", () => {
       { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [b] } },
     ]);
   });
+
+  it("is not read beside an allowed folder that was itself named earlier in the call", async () => {
+    const a = await writeIn(tmp, "a.txt");
+    const beside = path.join(outside, "id_rsa");
+    await fsReal.writeFile(beside, "s");
+    const { clock, stub } = budgetAfterFirst();
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [tmp, a, beside, beside] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(touched.filter((p) => p.startsWith(outside))).toEqual([]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
+    ]);
+  });
 });

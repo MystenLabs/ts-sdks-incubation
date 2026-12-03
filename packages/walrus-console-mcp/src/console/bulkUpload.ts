@@ -1,9 +1,8 @@
-import type { BigIntStats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { HttpClientError } from "@effect/platform";
 import { Duration, Effect } from "effect";
-import { isWithinRoots } from "../pathSandbox";
+import { fileIdentity, isWithinRoots } from "../pathSandbox";
 import { checkSensitiveDownloadPath } from "../sensitiveFileNames";
 import { ConsoleApiClient } from "./ConsoleApiClient";
 import { ConsoleStorageService, type FileStatusWithGuidance } from "./ConsoleStorageService";
@@ -198,6 +197,12 @@ export interface BulkDeps {
    * fails with the refusal. The tools pass the path sandbox's resolver.
    */
   readonly resolvePath: (localPath: string) => Effect.Effect<string, Error>;
+  /**
+   * The same resolver for a relative path set aside for `next`, which is only
+   * compared with the files already seen, never read or sent. The tools answer
+   * every such path in a call from one roots/list. Defaults to `resolvePath`.
+   */
+  readonly resolveSetAside?: (localPath: string) => Effect.Effect<string, Error>;
   /** Milliseconds, for the time budget and the status reads. */
   readonly now?: () => number;
   /** Waits that many milliseconds; a rate limit's Retry-After uses it. */
@@ -490,13 +495,6 @@ const newBatch = (bucketId: BucketId, sealPolicyId: string | undefined, deps: Bu
 };
 
 /**
- * Device and inode, so two hard links to one file are one file. A file system
- * that reports no inode (0) gives none, and the real path alone tells files apart.
- */
-const fileIdentity = (stat: BigIntStats): string | undefined =>
-  stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
-
-/**
  * The real path of an absolute path, and whether it lies below a directory the
  * sandbox placed inside the allowed folders in this call. Undefined, without
  * reading it, when the path as written does not lie below one.
@@ -647,6 +645,14 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   progress: { sent: boolean },
 ) {
   const { localPath, shownAs, storeAs } = file;
+  // An absolute path as written, a key beside its real path: a later path written
+  // the same way through a linked prefix is then the same file without reading it.
+  // A relative one has none: the sandbox resolves it against the allowed folders as
+  // they are at that moment (and `~/` against home), so the same text can name
+  // another file later in the call.
+  const writtenKey = path.isAbsolute(localPath) ? path.resolve(localPath) : undefined;
+  const withWritten = (keys: readonly string[]) =>
+    writtenKey === undefined ? keys : [...keys, writtenKey];
   const sending = b.stopped === undefined && !budgetSpent(b);
   if (sending && b.work > 0) yield* probe(b);
   /** Skips the file when a key is taken; otherwise takes them all for it. */
@@ -656,6 +662,8 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       for (const key of keys) b.seen.set(key, shownAs);
       return false;
     }
+    // Every other spelling of it now names the first too.
+    for (const key of keys) if (!b.seen.has(key)) b.seen.set(key, first);
     // The first may have failed, or be set aside for `next`: its row or `next`
     // says what became of it.
     b.rows.push({
@@ -680,6 +688,10 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     return true;
   };
   if (!sending || b.stopped !== undefined) {
+    if (writtenKey !== undefined && b.seen.has(writtenKey)) {
+      duplicateOf([writtenKey]);
+      return;
+    }
     // A file this call already sent, refused or set aside is not set aside
     // again, so sending `next` does not store it twice. One that cannot be
     // resolved or read here goes to `next` as before, which refuses it there.
@@ -691,7 +703,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     // against the allowed folders, so only the sandbox can resolve it.
     const resolved = path.isAbsolute(localPath)
       ? yield* realPathInside(b, localPath)
-      : yield* b.deps.resolvePath(localPath).pipe(
+      : yield* (b.deps.resolveSetAside ?? b.deps.resolvePath)(localPath).pipe(
           Effect.map((real) => ({ real, inside: true })),
           Effect.orElseSucceed(() => undefined),
         );
@@ -701,8 +713,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       if (inside) {
         const stat = yield* Effect.either(Effect.tryPromise(() => fs.stat(real, { bigint: true })));
         const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
-        const keys = identity === undefined ? [real] : [real, identity];
-        if (duplicateOf(keys)) return;
+        if (duplicateOf(withWritten(identity === undefined ? [real] : [real, identity]))) return;
       }
     }
     return pend(b, file, folderId);
@@ -716,9 +727,8 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   if (resolved._tag === "Left") {
     return fail({ code: "local_path", message: resolved.left.message });
   }
-  b.insideDirs.add(path.dirname(resolved.right));
   if (leftOut(resolved.right)) return;
-  if (duplicateOf([resolved.right])) return;
+  if (duplicateOf(withWritten([resolved.right]))) return;
   // The sandbox resolves a path whose file does not exist yet (it serves the
   // download side too), so ask the filesystem before the upload spends a
   // request on the bucket's policy. The read itself still checks again.
@@ -734,8 +744,16 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       message: `${resolved.right} is not a file. Not uploaded; use upload_dir for a directory.`,
     });
   }
+  // Only once it is a file: a file lies strictly below an allowed folder, but the
+  // sandbox also resolves an allowed folder itself, whose parent is outside.
+  b.insideDirs.add(path.dirname(resolved.right));
   const identity = fileIdentity(stat.right);
-  if (identity !== undefined && duplicateOf([identity])) return;
+  if (identity !== undefined && duplicateOf([identity])) {
+    // A later path to this one names the copy that took the identity, not this skipped one.
+    const owner = b.seen.get(identity) ?? shownAs;
+    for (const key of withWritten([resolved.right])) b.seen.set(key, owner);
+    return;
+  }
   const size = Number(stat.right.size);
   if (b.quotaCeiling !== undefined && size >= b.quotaCeiling) {
     return fail(
@@ -864,7 +882,7 @@ const stopNote = (stop: Stop, hasNext: boolean): string => {
       advise("`next` leaves it out. Wait a minute, then send `next` once.")
     );
   }
-  if (stop.code === "internal_error") {
+  if (stop.code === "internal_error" && !stop.transient) {
     return (
       "This MCP server hit an unexpected error and stopped the batch (internal_error; " +
       "`stopped.message` has it). Report it. The file or subfolder it hit is failed with " +
@@ -898,7 +916,11 @@ const stopNote = (stop: Stop, hasNext: boolean): string => {
   if (stop.transient) {
     return (
       `Console refused for now or did not answer (${stop.code}).` +
-      advise("Wait a minute, then send `next` once.")
+      advise(
+        "After a busy or down answer (HTTP 5xx) to an upload, Console may have stored the " +
+          "file it hit, which is in `next`: check list_files for it first. Wait a minute, then " +
+          "send `next` once.",
+      )
     );
   }
   return (
