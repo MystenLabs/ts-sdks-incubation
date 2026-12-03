@@ -95,8 +95,6 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 	@state()
 	private _transferIndex = 0;
 
-	#viewsStartHeight?: number;
-
 	@query('.views')
 	private _views?: HTMLElement;
 
@@ -105,6 +103,12 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 
 	@query('[part="history-toggle"]')
 	private _historyToggle?: HTMLButtonElement;
+
+	@query('#import')
+	private _importPanel?: HTMLElement;
+
+	@query('[part="import-toggle"]')
+	private _importToggle?: HTMLButtonElement;
 
 	@state()
 	private _importOpen = false;
@@ -121,6 +125,11 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 
 	#clock: ReturnType<typeof setInterval> | undefined;
 
+	/** The track panel was opened and the card has not finished growing around it yet. */
+	#revealPending = false;
+
+	#paneResize: ResizeObserver | undefined;
+
 	override connectedCallback() {
 		super.connectedCallback();
 		this.#clock = setInterval(() => {
@@ -134,61 +143,56 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		if (this.#clock) clearInterval(this.#clock);
 	}
 
-	override willUpdate() {
-		// Remember the card's height before every render so any content change can be eased.
-		if (this.hasUpdated && this._views) {
-			this.#viewsStartHeight = this._views.getBoundingClientRect().height;
-		}
-	}
-
 	override updated(changed: Map<PropertyKey, unknown>) {
-		this.#animateViewsHeight();
-		if (changed.has('_importOpen') && this._importOpen) {
-			this.shadowRoot?.querySelector<HTMLInputElement>('.import input')?.focus();
-		}
+		this.#followActivePane();
+		if (changed.get('_importOpen') !== undefined) this.#followImport();
 		if (changed.has('_view') && changed.get('_view') !== undefined) {
 			// Move focus with the view so keyboard and screen-reader users land on the new pane.
 			(this._view === 'history' ? this._backButton : this._historyToggle)?.focus();
 		}
 	}
 
-	#heightAnimation = 0;
+	#activePane: Element | undefined;
 
 	/**
-	 * Ease the card between its height before and after a render instead of snapping, whether
-	 * the change came from switching views, opening the track panel, a quote appearing or a
-	 * transfer card arriving.
+	 * Keep the card as tall as the visible pane. The height is always explicit, so CSS eases every
+	 * change to it: switching views, opening the track panel, a quote or a transfer card arriving.
 	 */
-	#animateViewsHeight() {
-		const views = this._views;
-		const start = this.#viewsStartHeight;
-		this.#viewsStartHeight = undefined;
-		if (!views || start === undefined) return;
-		const active = views.querySelector<HTMLElement>('.pane:not(.inactive)');
-		if (!active) return;
-		const end = active.getBoundingClientRect().height;
-		if (Math.abs(end - start) < 1) return;
-		if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+	#followActivePane() {
+		const pane = this.shadowRoot?.querySelector('.pane:not(.inactive)') ?? undefined;
+		if (pane === this.#activePane) return;
+		this.#activePane = pane;
+		this.#paneResize?.disconnect();
+		if (!pane) return;
+		this.#paneResize = new ResizeObserver(([entry]) => {
+			const views = this._views;
+			if (!views || !entry) return;
+			// Hidden by the host it measures 0, and must not grow from that when shown again.
+			const { height } = entry.contentRect;
+			views.style.height = height ? `${height}px` : '';
+			// With reduced motion nothing eases, so no transitionend follows.
+			if (!views.getAnimations().length) this.#revealImport('auto');
+		});
+		this.#paneResize.observe(pane);
+	}
 
-		const token = ++this.#heightAnimation;
-		views.style.transition = 'none';
-		views.style.height = `${start}px`;
-		void views.offsetHeight; // commit the start height before transitioning
-		views.style.transition = 'height 0.28s cubic-bezier(0.4, 0, 0.2, 1)';
-		views.style.height = `${end}px`;
+	/** Move focus with the track panel. */
+	#followImport() {
+		const panel = this._importPanel;
+		this.#revealPending = this._importOpen;
+		if (this._importOpen) {
+			// The panel is still clipped here, and scrolling to the input would jump the page.
+			panel?.querySelector('input')?.focus({ preventScroll: true });
+		} else if (panel?.contains(this.shadowRoot?.activeElement ?? null)) {
+			// Only focus that was in the panel: a lookup can close it while someone types elsewhere.
+			this._importToggle?.focus({ preventScroll: true });
+		}
+	}
 
-		const done = () => {
-			if (token !== this.#heightAnimation) return; // a newer animation took over
-			views.style.height = '';
-			views.style.transition = '';
-			views.removeEventListener('transitionend', onEnd);
-		};
-		// transitionend bubbles from children (the slide track, the panes); only ours counts.
-		const onEnd = (event: TransitionEvent) => {
-			if (event.target === views && event.propertyName === 'height') done();
-		};
-		views.addEventListener('transitionend', onEnd);
-		setTimeout(done, 400);
+	#revealImport(behavior: ScrollBehavior) {
+		if (!this.#revealPending) return;
+		this.#revealPending = false;
+		if (this._view === 'bridge') this._importPanel?.scrollIntoView({ block: 'nearest', behavior });
 	}
 
 	override render() {
@@ -197,7 +201,13 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		const history = this._view === 'history';
 		return html`
 			<div class="card" part="card">
-				<div class="views">
+				<div
+					class="views"
+					@transitionend=${(e: TransitionEvent) => {
+						// Transitions inside the card bubble through here too.
+						if (e.target === e.currentTarget) this.#revealImport('smooth');
+					}}
+				>
 					<section
 						class=${classMap({ pane: true, 'pane-bridge': true, inactive: history })}
 						?inert=${history}
@@ -262,9 +272,18 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 				${this._busy ? 'Working…' : (problem ?? 'Bridge')}
 			</internal-button>
 			${this._formError ? html`<p class="error">${this._formError}</p>` : nothing}
-			${this.renderTransfers(kit)} ${this._importOpen ? this.renderImport(kit) : nothing}
-			<div class="footer-links">
-				${this._importOpen ? nothing : this.renderImportToggle()} ${this.renderHistoryToggle(kit)}
+			${this.renderTransfers(kit)}
+			<div class="footer">
+				<div class="footer-links">
+					${this.renderImportToggle()} ${this.renderHistoryToggle(kit)}
+				</div>
+				<div
+					id="import"
+					class=${classMap({ 'import-slot': true, closed: !this._importOpen })}
+					?inert=${!this._importOpen}
+				>
+					${this.renderImport(kit)}
+				</div>
 			</div>
 		`;
 	}
@@ -704,7 +723,9 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 			type="button"
 			class="text-button"
 			part="import-toggle"
-			@click=${() => (this._importOpen = true)}
+			aria-expanded=${this._importOpen}
+			aria-controls="import"
+			@click=${() => (this._importOpen ? this.closeImport() : this.openImport())}
 		>
 			Track a transfer by transaction hash
 		</button>`;
@@ -885,19 +906,30 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		`;
 	}
 
-	private closeImport() {
-		this._importOpen = false;
+	/** Starts empty here rather than on closing, where it would show while the panel fades. */
+	private openImport() {
+		this._importOpen = true;
 		this._importHash = '';
 		this._importError = null;
 		this._importFound = null;
+		this.#importSession++;
 	}
+
+	private closeImport() {
+		this._importOpen = false;
+	}
+
+	/** Counts openings, so that a lookup cannot answer in a panel opened after it started. */
+	#importSession = 0;
 
 	private async importTransfer(kit: CctpKit) {
 		this._busy = true;
 		this._importError = null;
 		this._importFound = null;
+		const session = this.#importSession;
 		try {
 			const found = await kit.importTransfer({ txHash: this._importHash });
+			if (session !== this.#importSession) return;
 			if (found.status === 'complete') {
 				// A transfer still on its way gets a card, which is the answer. A finished one gets
 				// none, and closing the tracker on it looked as if nothing had happened.
@@ -907,7 +939,7 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 				this.closeImport();
 			}
 		} catch (error) {
-			this._importError = describeError(error);
+			if (session === this.#importSession) this._importError = describeError(error);
 		} finally {
 			this._busy = false;
 		}

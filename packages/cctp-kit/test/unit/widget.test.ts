@@ -761,6 +761,8 @@ describe('tracking a transfer that is already finished', () => {
 			_importHash: string;
 			_importFound: TransferRecord | null;
 			importTransfer(kit: unknown): Promise<void>;
+			openImport(): void;
+			closeImport(): void;
 		};
 		element.instance = kit;
 		element._importOpen = true;
@@ -791,6 +793,26 @@ describe('tracking a transfer that is already finished', () => {
 		await element.importTransfer(kit);
 		expect(element._importOpen).toBe(false);
 		expect(element._importFound).toBeNull();
+		kit.destroy();
+	});
+
+	it('leaves a tracker opened since the lookup began alone', async () => {
+		const { kit } = suiKit();
+		let answer!: (found: TransferRecord) => void;
+		vi.spyOn(kit, 'importTransfer').mockReturnValue(
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+		);
+		const element = tracker(kit);
+		const lookup = element.importTransfer(kit);
+		element.closeImport();
+		element.openImport();
+		element._importHash = 'another';
+		answer(waitingForCircle);
+		await lookup;
+		expect(element._importOpen).toBe(true);
+		expect(element._importHash).toBe('another');
 		kit.destroy();
 	});
 });
