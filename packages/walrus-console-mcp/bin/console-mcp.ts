@@ -993,11 +993,11 @@ server.registerTool(
       "itself is checked by the sandbox only. A link to a file is uploaded under the link's own " +
       "name, unless the file is in the same directory: the file then keeps its own name and " +
       "the link is skipped as a duplicate. A file reached twice in one call is uploaded once; " +
-      "for a file handed back in " +
-      "`next`, only when it is written as an earlier path was, or both it, as written, and its " +
-      "real path lie below the directory or below a folder this call took a file from (under " +
-      "either name of that folder). A file reached again through a subdirectory handed back in " +
-      "`next` can be uploaded again. Up to " +
+      "for a file handed back in `next`, only when it is written as an earlier path was, or " +
+      "both it, as written, and its " +
+      "real path lie below the directory or below a folder this call took a file from (by its " +
+      "real name, or by a linked name this call already sent a file through). A file reached " +
+      "again through a subdirectory handed back in `next` can be uploaded again. Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +
       "reach comes back in `next` as an upload_dir call with asSubfolder and the same recursive; " +

@@ -347,9 +347,10 @@ allowed folders. A link to a file is uploaded under the link's own name, unless 
 same directory: the file then keeps its own name and the link is skipped as a duplicate. A file
 reached twice in one call is uploaded once; for a file handed back in `next`, that holds only when
 it is written as an earlier path was, or both its path as written and its real path lie below the
-directory or below a folder this call took a file from (under either name of that folder). A file
-reached again through a subdirectory handed back in `next` can be uploaded again: for example, a
-link sent before the budget ran out, and its target in a subdirectory not reached. A subdirectory
+directory or below a folder this call took a file from (by its real name, or by a linked name this
+call already sent a file through). A file reached again through a subdirectory handed back in `next`
+can be uploaded again: for example, a link sent before the budget ran out, and its target in a
+subdirectory not reached. A subdirectory
 whose subfolder cannot be made (a name Console refuses or one with a directional, control or
 invisible format character or a line break, a file holding the name, the folder limit) is reported
 in `folders` with `filesNotUploaded`, and not renamed; its files never go to another folder.
