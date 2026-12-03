@@ -983,8 +983,8 @@ server.registerTool(
       "again, with a ` (n)` suffix). Without it, subdirectories are skipped and listed in " +
       "skippedEntries. Files never go to another folder: a subdirectory whose subfolder cannot be " +
       "made (a name Console refuses or one with a directional, control or invisible format " +
-      "character, a file holding the name, the folder limit) is reported in `folders` with " +
-      "filesNotUploaded, and not renamed. Hidden entries (a name starting with a " +
+      "character or a line break, a file holding the name, the folder limit) is reported in " +
+      "`folders` with filesNotUploaded, and not renamed. Hidden entries (a name starting with a " +
       "dot, such as .env or .git), credential names (id_rsa, ...), system files (desktop.ini, " +
       "Thumbs.db), links to any of those (judged by where the link points below the directory), " +
       "links to directories and subdirectories it cannot read are skipped and listed. A file " +
@@ -994,8 +994,10 @@ server.registerTool(
       "name, unless the file is in the same directory: the file then keeps its own name and " +
       "the link is skipped as a duplicate. A file reached twice in one call is uploaded once; " +
       "for a file handed back in " +
-      "`next`, only when it is written as an earlier path was, or lies below the directory or " +
-      "below a folder this call took a file from. A file reached again through a subdirectory handed back in `next` " +
+      "`next`, only when it is written as an earlier path was, or both it, as written, and its " +
+      "real path lie below the directory or below a folder this call took a file from (under " +
+      "either name of that folder). A file reached again through a subdirectory handed back in " +
+      "`next` " +
       "can be uploaded again. Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +

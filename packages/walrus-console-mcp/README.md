@@ -324,7 +324,8 @@ for a subdirectory not reached. A call leaves files for `next` when:
   - Console busy, down or unreachable. A busy or down answer (HTTP 5xx) puts the file it hit in
     `next`, though Console may have stored it: check `list_files` for it before sending `next`;
   - an unexpected error in this server (`internal_error`). The file or subfolder it hit is
-    `failed` and not put in `next`, so sending `next` does not meet it again.
+    `failed` and not put in `next`, so sending `next` does not meet it again. A Console HTTP 5xx
+    can carry the same code: that is a busy or down stop as above, and its file is in `next`.
 
 Console limits each API key's requests (100 a minute on the free plan) and its uploads (60 a
 minute), and answers past either with `Retry-After`. Each file costs a bucket read and an upload,
@@ -345,13 +346,13 @@ no longer resolves goes back unjudged. `next` itself is checked by the sandbox o
 allowed folders. A link to a file is uploaded under the link's own name, unless the file is in the
 same directory: the file then keeps its own name and the link is skipped as a duplicate. A file
 reached twice in one call is uploaded once; for a file handed back in `next`, that holds only when
-it is written as an earlier path was, or lies below the directory or below a folder this call took
-a file from. A file reached
-again through a subdirectory handed back in `next` can be uploaded again: for example, a link sent
-before the budget ran out, and its target in a subdirectory not reached. A subdirectory whose
-subfolder cannot be made (a name Console refuses or one with a directional, control or invisible
-format character, a file holding the name, the folder limit) is reported in `folders` with
-`filesNotUploaded`, and not renamed; its files never go to another folder. Below a name Console
+it is written as an earlier path was, or both its path as written and its real path lie below the
+directory or below a folder this call took a file from (under either name of that folder). A file
+reached again through a subdirectory handed back in `next` can be uploaded again: for example, a
+link sent before the budget ran out, and its target in a subdirectory not reached. A subdirectory
+whose subfolder cannot be made (a name Console refuses or one with a directional, control or
+invisible format character or a line break, a file holding the name, the folder limit) is reported
+in `folders` with `filesNotUploaded`, and not renamed; its files never go to another folder. Below a name Console
 refuses, the tree is still read to count those files (under the 10,000-entry limit, not the file
 and subdirectory limits), and hidden or skipped entries there are listed too. After the folder
 limit, a subfolder that already exists still takes its files.
