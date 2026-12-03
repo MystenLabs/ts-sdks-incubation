@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { HttpClientError } from "@effect/platform";
 import { Duration, Effect } from "effect";
 import { fileIdentity, isWithinRoots } from "../pathSandbox";
+import { UNSAFE_DISPLAY_CHARS } from "../redaction";
 import { checkSensitiveDownloadPath } from "../sensitiveFileNames";
 import { ConsoleApiClient } from "./ConsoleApiClient";
 import { ConsoleStorageService, type FileStatusWithGuidance } from "./ConsoleStorageService";
@@ -505,7 +506,9 @@ const realPathInside = Effect.fn("bulkUpload.realPathInside")(function* (
 ) {
   const inside = (p: string) => isWithinRoots(p, [...b.insideDirs]);
   if (!inside(localPath)) return undefined;
-  const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(localPath)));
+  // `..` first, then links, as the sandbox resolves it: `link/../x` is the `x`
+  // beside the link, which `next` would send, not the one beside its target.
+  const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(path.resolve(localPath))));
   return real._tag === "Right" ? { real: real.right, inside: inside(real.right) } : undefined;
 });
 
@@ -1060,15 +1063,18 @@ interface WalkedDir {
   readonly nameProblem?: string;
 }
 
+const UNSAFE_NAME_CHAR = new RegExp(UNSAFE_DISPLAY_CHARS, "u");
+
 /**
  * Why a local directory's name is not mirrored as a Console folder: Console's
- * rules, and also no directional, control or invisible format character (U+202E,
- * U+0085, U+200B, ...), which would let a folder name read as something it is not.
+ * rules, and also no directional, control or invisible format character or line
+ * separator (U+202E, U+0085, U+200B, U+2028, ...), which would let a folder name
+ * read as something it is not.
  */
 const mirrorNameProblem = (name: string): string | undefined =>
   folderNameProblem(name) ??
-  (/[\p{Bidi_Control}\p{Cc}\p{Cf}]/u.test(name)
-    ? "Name contains a directional, control or invisible format character."
+  (UNSAFE_NAME_CHAR.test(name)
+    ? "Name contains a directional, control or invisible format character, or a line break."
     : undefined);
 
 const compareNames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

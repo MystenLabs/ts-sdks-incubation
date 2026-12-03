@@ -865,8 +865,9 @@ const BULK_ROWS_DESCRIPTION =
   "service-wide funding pause (read from the status of a queued file not yet settled, the " +
   `newest and the oldest in turn, at most every ${STATUS_PROBE_INTERVAL_MS / 1000} seconds; ` +
   "retryAt says when uploads resume), a refused key, an unusable bucket, Console busy, down or " +
-  "unreachable, or an unexpected error in this server (internal_error: the file or subfolder " +
-  "it hit is failed, not put in `next`). A stop on Console busy or down (HTTP 5xx) puts the " +
+  "unreachable, or an unexpected error in this server (internal_error, which the note names " +
+  "as this server's: the file or subfolder it hit is failed, not put in `next`; Console's own " +
+  "HTTP 5xx can carry the same code and is a busy or down stop). A stop on Console busy or down (HTTP 5xx) puts the " +
   "file it hit in `next`, though Console may have stored it: check list_files for it before " +
   "sending `next`. Console's per-key rate limits (on " +
   "every request and on uploads) are waited out when their Retry-After ends inside that time; " +
@@ -993,8 +994,8 @@ server.registerTool(
       "name, unless the file is in the same directory: the file then keeps its own name and " +
       "the link is skipped as a duplicate. A file reached twice in one call is uploaded once; " +
       "for a file handed back in " +
-      "`next`, only when it is written as an earlier path was, or written below the directory " +
-      "or below a folder this call already sent a file from. A file reached again through a subdirectory handed back in `next` " +
+      "`next`, only when it is written as an earlier path was, or lies below the directory or " +
+      "below a folder this call took a file from. A file reached again through a subdirectory handed back in `next` " +
       "can be uploaded again. Up to " +
       `${MAX_DIR_FILES} files and ${MAX_DIR_FOLDERS} subdirectories; row ` +
       `paths are relative to the directory. ${BULK_ROWS_DESCRIPTION} A subtree this call did not ` +

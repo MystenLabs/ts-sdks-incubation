@@ -2,10 +2,10 @@ import { createServer } from "node:http";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolResult, ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { STARTUP_CHECK_IN, dropStartupCheckIn } from "./helpers/startupCheckIn";
 
@@ -77,6 +77,8 @@ async function call(
   tool: string,
   args: (allowed: string) => Record<string, unknown>,
   setup: (allowed: string) => void = () => {},
+  /** When given, the client offers the allowed folder as its one root and counts roots/list. */
+  rootsAsked?: { count: number },
 ): Promise<{ seen: Seen[]; result: CallToolResult; allowed: string }> {
   const seen: Seen[] = [];
   const stub = createServer((req, res) => {
@@ -126,7 +128,16 @@ async function call(
     stderr: "ignore",
   });
   cleanup.push(() => transport.close());
-  const client = new Client({ name: "bulk-upload-probe", version: "0.0.0" });
+  const client = new Client(
+    { name: "bulk-upload-probe", version: "0.0.0" },
+    rootsAsked !== undefined ? { capabilities: { roots: {} } } : {},
+  );
+  if (rootsAsked !== undefined) {
+    client.setRequestHandler(ListRootsRequestSchema, () => {
+      rootsAsked.count += 1;
+      return { roots: [{ uri: pathToFileURL(allowed).href }] };
+    });
+  }
   await client.connect(transport);
   await dropStartupCheckIn(seen, (s) => s.line === STARTUP_CHECK_IN);
 
@@ -196,6 +207,26 @@ describe("upload_files and upload_dir handlers", { timeout: 60_000 }, () => {
       },
     ]);
     expect(seen.map((s) => s.line)).toEqual([`GET /api/v1/buckets/${BUCKET_ID}`]);
+  });
+
+  it("upload_files asks for the roots once for all the relative paths it sets aside", async () => {
+    const rootsAsked = { count: 0 };
+    const names = ["a.txt", "b.txt", "c.txt", "d.txt"];
+
+    const { result } = await call(
+      "upload_files",
+      () => ({ bucketId: BUCKET_ID, localPaths: names }),
+      (allowed) => {
+        for (const n of names) fs.writeFileSync(path.join(allowed, n), n);
+      },
+      rootsAsked,
+    );
+
+    const body = json(result);
+    expect(body.stopped?.code).toBe("upload_policy_no_policy");
+    expect(body.summary.notSent).toBe(4);
+    // One for a.txt, which met the stop, and one for the three set aside after it.
+    expect(rootsAsked.count).toBe(2);
   });
 
   it("upload_files passes names on, so the call it hands back keeps them", async () => {

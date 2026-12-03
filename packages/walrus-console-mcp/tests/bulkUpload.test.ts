@@ -1912,6 +1912,39 @@ describe("a file named twice, an accepted upload without an id, and folder listi
     expect(result.files.map((r) => r.state)).toEqual(["queued", "queued"]);
   });
 
+  it("a set-aside path with .. after a link names the file the sandbox would, not the link's sibling", async () => {
+    const clock = testClock();
+    let uploads = 0;
+    const stub = makeConsole({
+      onUpload: () => {
+        if (++uploads === 2) clock.advance(BULK_START_BUDGET_MS + 1);
+      },
+    });
+    const a = await write("a.txt");
+    const subX = await write("sub/x.txt", "sub");
+    const topX = await write("x.txt", "top");
+    await fs.mkdir(at("sub/deeper"));
+    await fs.symlink(at("sub/deeper"), at("link"));
+    const dotted = `${at("link")}${path.sep}..${path.sep}x.txt`;
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [a, subX, dotted, topX] },
+        deps({ now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      [a, "queued"],
+      [subX, "queued"],
+      [topX, "skipped"],
+    ]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [dotted] } },
+    ]);
+  });
+
   it("upload_dir checks a file it set aside against the directory itself, not only where files were sent from", async () => {
     const clock = testClock();
     const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
@@ -2148,6 +2181,8 @@ describe("upload_dir and directory names that hide their text", () => {
     ["RIGHT-TO-LEFT OVERRIDE", "‮"],
     ["NEXT LINE (C1)", "\u0085"],
     ["ZERO WIDTH SPACE", "\u200B"],
+    ["LINE SEPARATOR", "\u2028"],
+    ["PARAGRAPH SEPARATOR", "\u2029"],
   ])("does not mirror a directory named with %s; its files get a refused row", async (_, char) => {
     const stub = makeConsole();
     await write("tree/plain.txt");
