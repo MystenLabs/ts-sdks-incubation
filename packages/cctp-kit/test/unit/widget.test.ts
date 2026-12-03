@@ -760,6 +760,7 @@ describe('tracking a transfer that is already finished', () => {
 			_importOpen: boolean;
 			_importHash: string;
 			_importFound: TransferRecord | null;
+			_importError: string | null;
 			importTransfer(kit: unknown): Promise<void>;
 			openImport(): void;
 			closeImport(): void;
@@ -796,24 +797,44 @@ describe('tracking a transfer that is already finished', () => {
 		kit.destroy();
 	});
 
-	it('leaves a tracker opened since the lookup began alone', async () => {
-		const { kit } = suiKit();
-		let answer!: (found: TransferRecord) => void;
-		vi.spyOn(kit, 'importTransfer').mockReturnValue(
-			new Promise((resolve) => {
-				answer = resolve;
-			}),
-		);
-		const element = tracker(kit);
-		const lookup = element.importTransfer(kit);
-		element.closeImport();
-		element.openImport();
-		element._importHash = 'another';
-		answer(waitingForCircle);
-		await lookup;
-		expect(element._importOpen).toBe(true);
-		expect(element._importHash).toBe('another');
-		kit.destroy();
+	describe('when the tracker was closed and opened again during the lookup', () => {
+		/** A tracker with another hash typed in, and the answer its first lookup still waits for. */
+		const reopened = () => {
+			const { kit } = suiKit();
+			const answer = Promise.withResolvers<TransferRecord>();
+			vi.spyOn(kit, 'importTransfer').mockReturnValue(answer.promise);
+			const element = tracker(kit);
+			const lookup = element.importTransfer(kit);
+			element.closeImport();
+			element.openImport();
+			element._importHash = 'another';
+			return { kit, element, lookup, answer };
+		};
+
+		it('stays open when the transfer is still on its way', async () => {
+			const { kit, element, lookup, answer } = reopened();
+			answer.resolve(waitingForCircle);
+			await lookup;
+			expect(element._importOpen).toBe(true);
+			kit.destroy();
+		});
+
+		it('keeps the new hash when the transfer is finished', async () => {
+			const { kit, element, lookup, answer } = reopened();
+			answer.resolve({ ...waitingForCircle, status: 'complete', destinationTxHash: '0xabc' });
+			await lookup;
+			expect(element._importHash).toBe('another');
+			expect(element._importFound).toBeNull();
+			kit.destroy();
+		});
+
+		it('shows no error when the lookup fails', async () => {
+			const { kit, element, lookup, answer } = reopened();
+			answer.reject(new Error('not found'));
+			await lookup;
+			expect(element._importError).toBeNull();
+			kit.destroy();
+		});
 	});
 });
 

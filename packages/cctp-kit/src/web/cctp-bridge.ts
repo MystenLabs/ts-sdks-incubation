@@ -148,7 +148,9 @@ export class CctpBridge extends ScopedRegistryHost(LitElement) {
 		if (changed.get('_importOpen') !== undefined) this.#followImport();
 		if (changed.has('_view') && changed.get('_view') !== undefined) {
 			// Move focus with the view so keyboard and screen-reader users land on the new pane.
-			(this._view === 'history' ? this._backButton : this._historyToggle)?.focus();
+			if (this._view === 'history') this._backButton?.focus();
+			// Still clipped at the history pane's height, where scrolling to it would shift the form.
+			else this._historyToggle?.focus({ preventScroll: true });
 		}
 	}
 
