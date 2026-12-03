@@ -389,17 +389,18 @@ export const testClock = () => {
 };
 
 /**
- * Spends the time budget on the first upload only: every later path in that call
- * is set aside, and a `next` call made with the same clock sends freely.
+ * Spends the time budget on the nth upload (the first by default): every later
+ * path in that call is set aside, and a `next` call made with the same clock
+ * sends freely.
  */
-export const budgetAfterFirstUpload = () => {
+export const budgetAfterUpload = (n = 1, onUpload?: (count: number) => void) => {
   const clock = testClock();
-  let first = true;
+  let uploads = 0;
   const stub = makeConsole({
     onUpload: () => {
-      if (!first) return;
-      first = false;
-      clock.advance(BULK_START_BUDGET_MS + 1);
+      uploads += 1;
+      if (uploads === n) clock.advance(BULK_START_BUDGET_MS + 1);
+      onUpload?.(uploads);
     },
   });
   return { clock, stub };

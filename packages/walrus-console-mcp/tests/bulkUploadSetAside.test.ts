@@ -1,4 +1,4 @@
-import { symlinkSync, unlinkSync } from "node:fs";
+import { renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Effect } from "effect";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BULK_START_BUDGET_MS, uploadFilesInBulk } from "../src/console/bulkUpload";
 import {
   BUCKET,
-  budgetAfterFirstUpload,
+  budgetAfterUpload,
   makeConsole,
   run,
   sandboxDeps,
@@ -20,6 +20,8 @@ import {
  * may be read for it: every path `realpath` and `stat` are given is recorded.
  */
 const touched = vi.hoisted(() => [] as string[]);
+/** Paths whose `realpath` fails, as a race that removes them would make it. */
+const failRealpath = vi.hoisted(() => new Set<string>());
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
@@ -29,7 +31,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       touched.push(String(p));
       return fn(p, ...rest);
     };
-  const realpath = record(real.realpath as (p: string) => Promise<string>);
+  const realpath = record(async (p: string) => {
+    if (failRealpath.has(p)) throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    return (real.realpath as (p: string) => Promise<string>)(p);
+  });
   const stat = record(real.stat as (p: string, opts?: object) => Promise<unknown>);
   return { ...real, realpath, stat, default: { ...real, realpath, stat } };
 });
@@ -44,6 +49,7 @@ beforeEach(async () => {
   tmp = await fsReal.realpath(await fsReal.mkdtemp(path.join(os.tmpdir(), "bulk-set-aside-")));
   outside = await fsReal.realpath(await fsReal.mkdtemp(path.join(os.tmpdir(), "bulk-outside-")));
   touched.length = 0;
+  failRealpath.clear();
 });
 
 afterEach(async () => {
@@ -57,7 +63,7 @@ describe("a path set aside for next", () => {
     const a = await writeIn(tmp, "a.txt", "same bytes");
     const link = path.join(outside, "o.txt");
     await fsReal.link(a, link);
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -80,7 +86,7 @@ describe("a path set aside for next", () => {
     await fsReal.link(a, target);
     const link = path.join(tmp, "l.txt");
     await fsReal.symlink(target, link);
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -101,7 +107,7 @@ describe("a path set aside for next", () => {
   it.runIf(process.platform === "win32")("is not read when it names a network share", async () => {
     const a = await writeIn(tmp, "a.txt");
     const share = "\\\\server\\share\\x.txt";
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
     const sandbox = sandboxDeps(tmp, { now: clock.now });
 
     const result = await run(
@@ -127,7 +133,7 @@ describe("a path set aside for next", () => {
   it("is still sent once when it lies inside and was listed twice", async () => {
     const a = await writeIn(tmp, "a.txt");
     const b = await writeIn(tmp, "sub/b.txt");
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -150,7 +156,7 @@ describe("a path set aside for next", () => {
     const a = await writeIn(tmp, "a.txt");
     const beside = path.join(outside, "id_rsa");
     await fsReal.writeFile(beside, "s");
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -176,7 +182,7 @@ describe("a path set aside for next", () => {
     const a = path.join(linked, "a.txt");
     const b = path.join(linked, "b.txt");
     const alias = path.join(linked, "alias.txt");
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -201,7 +207,7 @@ describe("a path set aside for next", () => {
     await fsReal.symlink(a, pointer);
     const beside = path.join(outside, "id_rsa");
     await fsReal.writeFile(beside, "s");
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -270,15 +276,8 @@ describe("a path set aside for next", () => {
     const lnk = path.join(tmp, "w1/lnk.txt");
     const viaG = path.join(tmp, "w1/q/g.txt");
     const viaH = path.join(tmp, "w1/q/h.txt");
-    const clock = testClock();
-    let uploads = 0;
     // The budget runs out on the second upload, so only the third path is set aside.
-    const stub = makeConsole({
-      onUpload: () => {
-        uploads += 1;
-        if (uploads === 2) clock.advance(BULK_START_BUDGET_MS + 1);
-      },
-    });
+    const { clock, stub } = budgetAfterUpload(2);
 
     const result = await run(
       uploadFilesInBulk(
@@ -315,5 +314,121 @@ describe("a path set aside for next", () => {
 
     expect(touched.filter((p) => p === linked)).toHaveLength(1);
     expect(touched.filter((p) => p === tmp)).toEqual([]);
+  });
+
+  it("is handed back unjudged when a folder name it goes through was pointed at another allowed folder", async () => {
+    await writeIn(tmp, "A/a.txt");
+    const ax = await writeIn(tmp, "A/x.txt", "in A");
+    await writeIn(tmp, "B/x.txt", "in B");
+    const ay = await writeIn(tmp, "A/y.txt", "y in A");
+    await writeIn(tmp, "B/y.txt", "y in B");
+    const linked = path.join(tmp, "L");
+    await fsReal.symlink(path.join(tmp, "A"), linked);
+    const la = path.join(linked, "a.txt");
+    const lx = path.join(linked, "x.txt");
+    const ly = path.join(linked, "y.txt");
+    // L is pointed from A to B while the second file uploads, which also spends the budget.
+    const { clock, stub } = budgetAfterUpload(2, (count) => {
+      if (count !== 2) return;
+      unlinkSync(linked);
+      symlinkSync(path.join(tmp, "B"), linked);
+    });
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [la, ax, lx, ly, ay] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    // L/x is now B/x and L/y is B/y: neither is A's file, and A/y is not L/y.
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      [la, "queued"],
+      [ax, "queued"],
+    ]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [lx, ly, ay] } },
+    ]);
+  });
+
+  it("does not count the parent of an allowed folder swapped for a file as inside", async () => {
+    const ws = path.join(tmp, "ws");
+    await fsReal.mkdir(ws);
+    const beside = await writeIn(tmp, "id_rsa", "s");
+    const { clock, stub } = budgetAfterUpload();
+    const base = sandboxDeps(ws, { now: clock.now });
+    // The folder is resolved, then replaced by a file before it is read.
+    const deps = {
+      ...base,
+      resolvePath: (p: string) =>
+        base.resolvePath(p).pipe(
+          Effect.tap((real) =>
+            Effect.sync(() => {
+              if (real !== ws) return;
+              renameSync(ws, `${ws}-moved`);
+              writeFileSync(ws, "swapped in");
+            }),
+          ),
+        ),
+    };
+
+    const result = await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: [ws, beside, beside] }, deps),
+      stub.layer,
+    );
+
+    expect(touched.filter((p) => p === beside)).toEqual([]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
+    ]);
+  });
+
+  it("matches a folder name only on whole path segments", async () => {
+    // d is a link to x/real; d-evil is a plain folder whose name only starts with d.
+    await writeIn(tmp, "x/real/a.txt");
+    const b = await writeIn(tmp, "x/d-evil/b.txt", "same bytes");
+    await fsReal.link(b, path.join(tmp, "x/d-evil/c.txt"));
+    await writeIn(tmp, "d-evil/c.txt", "another file");
+    await fsReal.symlink(path.join(tmp, "x/real"), path.join(tmp, "d"));
+    const viaD = path.join(tmp, "d/a.txt");
+    const evil = path.join(tmp, "d-evil/c.txt");
+    const { clock, stub } = budgetAfterUpload(2);
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [viaD, b, evil] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state])).toEqual([
+      [viaD, "queued"],
+      [b, "queued"],
+    ]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [evil] } },
+    ]);
+  });
+
+  it("does not resolve a folder name again after resolving it failed", async () => {
+    const linked = path.join(outside, "L");
+    await fsReal.symlink(tmp, linked);
+    const viaLink = await Promise.all(
+      ["a.txt", "b.txt", "c.txt"].map(async (n) => {
+        await writeIn(tmp, n);
+        return path.join(linked, n);
+      }),
+    );
+    failRealpath.add(linked);
+    const stub = makeConsole();
+
+    await run(
+      uploadFilesInBulk({ bucketId: BUCKET, localPaths: viaLink }, sandboxDeps(tmp)),
+      stub.layer,
+    );
+
+    expect(touched.filter((p) => p === linked)).toHaveLength(1);
   });
 });

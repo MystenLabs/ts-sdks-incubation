@@ -30,7 +30,7 @@ import {
   ROOT,
   STORAGE_CAP_STATUS,
   STUB_CONFIG,
-  budgetAfterFirstUpload,
+  budgetAfterUpload,
   makeConsole,
   run,
   sandboxDeps,
@@ -1639,7 +1639,7 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   // A file set aside for `next` is checked against the call's seen set, so `[a, b, a]`
   // cut after `a` does not hand `a` back and following `next` stores it once.
   it("a path listed twice and cut by the time budget is stored once after next", async () => {
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
     const a = await write("a.txt");
     const b = await write("b.txt");
 
@@ -1655,7 +1655,7 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   });
 
   it("a relative path listed twice and cut by the time budget is stored once after next", async () => {
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
     await write("a.txt");
     await write("b.txt");
 
@@ -1822,7 +1822,7 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   });
 
   it("a path written through a linked prefix, listed twice and cut by the budget, is stored once after next", async () => {
-    const { clock, stub } = budgetAfterFirstUpload();
+    const { clock, stub } = budgetAfterUpload();
     await write("a.txt");
     await write("b.txt");
     const linked = `${tmp}-linked`;
@@ -1850,14 +1850,8 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   });
 
   it("a linked-prefix path skipped as a duplicate still marks its spelling, so a later one is not stored again", async () => {
-    const clock = testClock();
-    let uploads = 0;
     // The second upload (b) spends the budget, so only the last path is set aside.
-    const stub = makeConsole({
-      onUpload: () => {
-        if (++uploads === 2) clock.advance(BULK_START_BUDGET_MS + 1);
-      },
-    });
+    const { clock, stub } = budgetAfterUpload(2);
     const a = await write("a.txt");
     const b = await write("b.txt");
     const linked = `${tmp}-linked2`;
@@ -1900,13 +1894,7 @@ describe("a file named twice, an accepted upload without an id, and folder listi
   });
 
   it("a set-aside path with .. after a link names the file the sandbox would, not the link's sibling", async () => {
-    const clock = testClock();
-    let uploads = 0;
-    const stub = makeConsole({
-      onUpload: () => {
-        if (++uploads === 2) clock.advance(BULK_START_BUDGET_MS + 1);
-      },
-    });
+    const { clock, stub } = budgetAfterUpload(2);
     const a = await write("a.txt");
     const subX = await write("sub/x.txt", "sub");
     const topX = await write("x.txt", "top");
