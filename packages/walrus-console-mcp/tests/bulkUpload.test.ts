@@ -1992,8 +1992,9 @@ describe("a file named twice, an accepted upload without an id, and folder listi
     );
 
     expect(sending).toBe(1);
-    // b, c, d and "./a.txt": a relative path set aside always goes to this resolver.
-    expect(setAside).toBe(4);
+    // b, c, d and "./a.txt": a relative path set aside always goes to this resolver,
+    // as does the folder a.txt was sent from, once, to place it inside.
+    expect(setAside).toBe(5);
     expect(result.files.map((r) => [r.path, r.state])).toEqual([
       ["a.txt", "queued"],
       ["./a.txt", "skipped"],

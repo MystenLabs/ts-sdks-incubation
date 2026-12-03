@@ -313,7 +313,8 @@ describe("a path set aside for next", () => {
     );
 
     expect(touched.filter((p) => p === linked)).toHaveLength(1);
-    expect(touched.filter((p) => p === tmp)).toEqual([]);
+    // The real folder is resolved once, by the sandbox placing it inside, and not as a name.
+    expect(touched.filter((p) => p === tmp)).toHaveLength(1);
   });
 
   it("is handed back unjudged when a folder name it goes through was pointed at another allowed folder", async () => {
