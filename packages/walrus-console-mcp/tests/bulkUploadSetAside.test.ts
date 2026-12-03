@@ -2,13 +2,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BULK_START_BUDGET_MS, uploadFilesInBulk } from "../src/console/bulkUpload";
+import { uploadFilesInBulk } from "../src/console/bulkUpload";
 import {
   BUCKET,
-  makeConsole,
+  budgetAfterFirstUpload,
   run,
   sandboxDeps,
-  testClock,
   writeIn,
 } from "./helpers/bulkUploadHarness";
 
@@ -50,19 +49,12 @@ afterEach(async () => {
   await fsReal.rm(outside, { recursive: true, force: true });
 });
 
-/** Spends the time budget on the first upload, so every later path is set aside. */
-const budgetAfterFirst = () => {
-  const clock = testClock();
-  const stub = makeConsole({ onUpload: () => clock.advance(BULK_START_BUDGET_MS + 1) });
-  return { clock, stub };
-};
-
 describe("a path set aside for next", () => {
   it("is not read when it lies outside the allowed folders, even as a link to a file sent", async () => {
     const a = await writeIn(tmp, "a.txt", "same bytes");
     const link = path.join(outside, "o.txt");
     await fsReal.link(a, link);
-    const { clock, stub } = budgetAfterFirst();
+    const { clock, stub } = budgetAfterFirstUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -85,7 +77,7 @@ describe("a path set aside for next", () => {
     await fsReal.link(a, target);
     const link = path.join(tmp, "l.txt");
     await fsReal.symlink(target, link);
-    const { clock, stub } = budgetAfterFirst();
+    const { clock, stub } = budgetAfterFirstUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -106,7 +98,7 @@ describe("a path set aside for next", () => {
   it.runIf(process.platform === "win32")("is not read when it names a network share", async () => {
     const a = await writeIn(tmp, "a.txt");
     const share = "\\\\server\\share\\x.txt";
-    const { clock, stub } = budgetAfterFirst();
+    const { clock, stub } = budgetAfterFirstUpload();
     const sandbox = sandboxDeps(tmp, { now: clock.now });
 
     const result = await run(
@@ -132,7 +124,7 @@ describe("a path set aside for next", () => {
   it("is still sent once when it lies inside and was listed twice", async () => {
     const a = await writeIn(tmp, "a.txt");
     const b = await writeIn(tmp, "sub/b.txt");
-    const { clock, stub } = budgetAfterFirst();
+    const { clock, stub } = budgetAfterFirstUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -155,7 +147,7 @@ describe("a path set aside for next", () => {
     const a = await writeIn(tmp, "a.txt");
     const beside = path.join(outside, "id_rsa");
     await fsReal.writeFile(beside, "s");
-    const { clock, stub } = budgetAfterFirst();
+    const { clock, stub } = budgetAfterFirstUpload();
 
     const result = await run(
       uploadFilesInBulk(
@@ -166,6 +158,59 @@ describe("a path set aside for next", () => {
     );
 
     expect(touched.filter((p) => p.startsWith(outside))).toEqual([]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
+    ]);
+  });
+  it("is sent once when written through a linked prefix under another name", async () => {
+    await writeIn(tmp, "a.txt", "A");
+    await writeIn(tmp, "b.txt", "B");
+    await fsReal.symlink(path.join(tmp, "a.txt"), path.join(tmp, "alias.txt"));
+    // The workspace by another spelling, as macOS /tmp is /private/tmp.
+    const linked = path.join(outside, "L");
+    await fsReal.symlink(tmp, linked);
+    const a = path.join(linked, "a.txt");
+    const b = path.join(linked, "b.txt");
+    const alias = path.join(linked, "alias.txt");
+    const { clock, stub } = budgetAfterFirstUpload();
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [a, b, alias] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    expect(result.files.map((r) => [r.path, r.state, r.error?.code])).toEqual([
+      [a, "queued", undefined],
+      [alias, "skipped", "duplicate_path"],
+    ]);
+    expect(result.next).toEqual([
+      { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [b] } },
+    ]);
+  });
+
+  it("is not read beside a link into the folders that lies outside them", async () => {
+    const a = await writeIn(tmp, "a.txt");
+    const pointer = path.join(outside, "pointer.txt");
+    await fsReal.symlink(a, pointer);
+    const beside = path.join(outside, "id_rsa");
+    await fsReal.writeFile(beside, "s");
+    const { clock, stub } = budgetAfterFirstUpload();
+
+    const result = await run(
+      uploadFilesInBulk(
+        { bucketId: BUCKET, localPaths: [pointer, beside, beside] },
+        sandboxDeps(tmp, { now: clock.now }),
+      ),
+      stub.layer,
+    );
+
+    // Sending `pointer` resolves it and its folder; nothing beside it is read.
+    expect(touched.filter((p) => p.startsWith(outside) && p !== pointer && p !== outside)).toEqual(
+      [],
+    );
     expect(result.next).toEqual([
       { tool: "upload_files", arguments: { bucketId: BUCKET, localPaths: [beside, beside] } },
     ]);

@@ -432,11 +432,14 @@ interface Batch {
    */
   fundingCeiling: number | undefined;
   /**
-   * Real paths and file identities sent, refused or set aside in this call, to
-   * the row path of the first file that had them.
+   * Real paths, file identities and absolute paths as written, sent, refused or set
+   * aside in this call, to the row path of the first file that had them.
    */
   readonly seen: Map<string, string>;
-  /** Directories the sandbox placed inside the allowed folders in this call. */
+  /**
+   * Directories the sandbox placed inside the allowed folders in this call: a sent
+   * file's folder, and that folder as written when it is the same folder.
+   */
   readonly insideDirs: Set<string>;
   readonly rows: BulkFileRow[];
   /** Files queued in this call, newest last, for the status reads. */
@@ -658,12 +661,15 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     writtenKey === undefined ? keys : [...keys, writtenKey];
   const sending = b.stopped === undefined && !budgetSpent(b);
   if (sending && b.work > 0) yield* probe(b);
-  /** Skips the file when a key is taken; otherwise takes them all for it. */
+  /**
+   * Skips the file when a key is taken, and returns the row path that took it;
+   * otherwise takes them all for it.
+   */
   const duplicateOf = (keys: readonly string[]) => {
     const first = keys.map((key) => b.seen.get(key)).find((p) => p !== undefined);
     if (first === undefined) {
       for (const key of keys) b.seen.set(key, shownAs);
-      return false;
+      return undefined;
     }
     // Every other spelling of it now names the first too.
     for (const key of keys) if (!b.seen.has(key)) b.seen.set(key, first);
@@ -677,7 +683,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
         message: `The same file as ${first}, earlier in this call; not sent again.`,
       },
     });
-    return true;
+    return first;
   };
   /**
    * Refuses on its row a walked file that now resolves under a name the walk
@@ -716,7 +722,8 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
       if (inside) {
         const stat = yield* Effect.either(Effect.tryPromise(() => fs.stat(real, { bigint: true })));
         const identity = stat._tag === "Right" ? fileIdentity(stat.right) : undefined;
-        if (duplicateOf(withWritten(identity === undefined ? [real] : [real, identity]))) return;
+        const keys = identity === undefined ? [real] : [real, identity];
+        if (duplicateOf(withWritten(keys)) !== undefined) return;
       }
     }
     return pend(b, file, folderId);
@@ -731,7 +738,7 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
     return fail({ code: "local_path", message: resolved.left.message });
   }
   if (leftOut(resolved.right)) return;
-  if (duplicateOf(withWritten([resolved.right]))) return;
+  if (duplicateOf(withWritten([resolved.right])) !== undefined) return;
   // The sandbox resolves a path whose file does not exist yet (it serves the
   // download side too), so ask the filesystem before the upload spends a
   // request on the bucket's policy. The read itself still checks again.
@@ -749,11 +756,20 @@ const sendFileOnce = Effect.fn("bulkUpload.sendFile")(function* (
   }
   // Only once it is a file: a file lies strictly below an allowed folder, but the
   // sandbox also resolves an allowed folder itself, whose parent is outside.
-  b.insideDirs.add(path.dirname(resolved.right));
+  const realDir = path.dirname(resolved.right);
+  b.insideDirs.add(realDir);
+  // Its folder as written too, when that is the same folder by another spelling
+  // (a linked prefix, as macOS /tmp is /private/tmp), so a later path written the
+  // same way is checked. Not when the file is a link in from another folder.
+  const writtenDir = writtenKey === undefined ? undefined : path.dirname(writtenKey);
+  if (writtenDir !== undefined && !b.insideDirs.has(writtenDir)) {
+    const real = yield* Effect.either(Effect.tryPromise(() => fs.realpath(writtenDir)));
+    if (real._tag === "Right" && real.right === realDir) b.insideDirs.add(writtenDir);
+  }
   const identity = fileIdentity(stat.right);
-  if (identity !== undefined && duplicateOf([identity])) {
-    // A later path to this one names the copy that took the identity, not this skipped one.
-    const owner = b.seen.get(identity) ?? shownAs;
+  const owner = identity === undefined ? undefined : duplicateOf([identity]);
+  if (owner !== undefined) {
+    // This path's keys, just taken for this skipped row, name the copy that was sent.
     for (const key of withWritten([resolved.right])) b.seen.set(key, owner);
     return;
   }

@@ -5,7 +5,7 @@ import { Effect, Layer, Redacted } from "effect";
 import { type ConsoleConfig, ConsoleConfigTag } from "../../src/config";
 import { ConsoleApiClient } from "../../src/console/ConsoleApiClient";
 import { ConsoleStorageService, RosterChainDepsTag } from "../../src/console/ConsoleStorageService";
-import type { BulkDeps } from "../../src/console/bulkUpload";
+import { BULK_START_BUDGET_MS, type BulkDeps } from "../../src/console/bulkUpload";
 import { ConsoleApiError } from "../../src/console/errors";
 import type { RosterChainDeps } from "../../src/console/rosterVerification";
 import { SealCryptoService } from "../../src/console/SealCryptoService";
@@ -386,6 +386,23 @@ export const sandboxDeps = (root: string, over: Partial<BulkDeps> = {}): BulkDep
 export const testClock = () => {
   let t = 0;
   return { now: () => t, advance: (ms: number) => void (t += ms) };
+};
+
+/**
+ * Spends the time budget on the first upload only: every later path in that call
+ * is set aside, and a `next` call made with the same clock sends freely.
+ */
+export const budgetAfterFirstUpload = () => {
+  const clock = testClock();
+  let first = true;
+  const stub = makeConsole({
+    onUpload: () => {
+      if (!first) return;
+      first = false;
+      clock.advance(BULK_START_BUDGET_MS + 1);
+    },
+  });
+  return { clock, stub };
 };
 
 export const run = <A, E>(

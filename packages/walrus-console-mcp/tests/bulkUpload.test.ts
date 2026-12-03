@@ -30,6 +30,7 @@ import {
   ROOT,
   STORAGE_CAP_STATUS,
   STUB_CONFIG,
+  budgetAfterFirstUpload,
   makeConsole,
   run,
   sandboxDeps,
@@ -78,20 +79,6 @@ const subtree = (localPath: string, folderId?: string, recursive = true): BulkNe
     asSubfolder: true,
   },
 });
-
-/** Spends the time budget on the first upload only, so a later `next` call sends freely. */
-const budgetAfterFirstUpload = () => {
-  const clock = testClock();
-  let first = true;
-  const stub = makeConsole({
-    onUpload: () => {
-      if (!first) return;
-      first = false;
-      clock.advance(BULK_START_BUDGET_MS + 1);
-    },
-  });
-  return { clock, stub };
-};
 
 /** Sends one call from `next` exactly as given, the way an agent would. */
 const sendAsGiven = (
