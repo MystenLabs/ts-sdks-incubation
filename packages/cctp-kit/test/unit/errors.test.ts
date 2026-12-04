@@ -6,6 +6,7 @@ import {
 	ContractFunctionExecutionError,
 	ContractFunctionRevertedError,
 	parseAbi,
+	UnauthorizedProviderError,
 	UnknownRpcError,
 	UserRejectedRequestError,
 } from 'viem';
@@ -134,6 +135,14 @@ describe('putting an error into words', () => {
 		);
 		expect(error.shortMessage).toBe('An unknown RPC error occurred.');
 		expect(describeError(error)).toBe('Missing or invalid. request() chainId: eip155:8453');
+	});
+
+	it('says what to do when the wallet has not authorized the account', () => {
+		const said =
+			'Your wallet has not allowed this site to use this account. Disconnect, connect the wallet again with this account, then try again.';
+		expect(describeError(new UnauthorizedProviderError(new Error('Unauthorized')))).toBe(said);
+		// A wallet that answers with the bare code.
+		expect(describeError(Object.assign(new Error('Not authorized'), { code: 4100 }))).toBe(said);
 	});
 
 	it('shows any error of the kit as written, whatever caused it', () => {

@@ -121,10 +121,24 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 		},
 	});
 
+	/**
+	 * Open the wallet list and resolve once it closes, so a caller can use whichever wallet the
+	 * user picked (the same one included) rather than the one that was connected before.
+	 */
+	const openPicker = async (namespace: 'eip155' | 'solana') => {
+		await appKit.open({ view: 'Connect', namespace });
+		if (!appKit.getState().open) return;
+		await new Promise<void>((resolve) => {
+			const stop = appKit.subscribeState((state) => {
+				if (state.open) return;
+				stop();
+				resolve();
+			});
+		});
+	};
+
 	const evm = createEvmWalletFromWagmiConfig(wagmiAdapter.wagmiConfig, {
-		openConnect: async () => {
-			await appKit.open({ view: 'Connect', namespace: 'eip155' });
-		},
+		openConnect: () => openPicker('eip155'),
 	});
 	// AppKit owns disconnects for the shared session.
 	evm.disconnect = () => appKit.disconnect('eip155');
@@ -138,15 +152,34 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 		}
 	};
 
+	// AppKit tells a Solana wallet which cluster a transaction is for from its own active network,
+	// which starts on mainnet. A wallet told mainnet simulates a devnet transaction there, where
+	// it fails. So before each signature, move AppKit to the cluster of the connection the kit
+	// sends through: AppKit's network ids are the start of each cluster's genesis hash.
+	const genesisByEndpoint = new Map<string, Promise<string>>();
+	const useClusterOf = async (connection: Connection) => {
+		const endpoint = connection.rpcEndpoint;
+		let genesis = genesisByEndpoint.get(endpoint);
+		if (!genesis) {
+			genesis = connection.getGenesisHash();
+			genesisByEndpoint.set(endpoint, genesis);
+			genesis.catch(() => genesisByEndpoint.delete(endpoint));
+		}
+		const hash = await genesis;
+		const target = solanaNetworks.find((network) => hash.startsWith(String(network.id)));
+		if (!target) return;
+		if (appKit.getCaipNetwork('solana')?.id !== target.id) {
+			await appKit.switchNetwork(target);
+		}
+	};
+
 	const solana: SolanaWalletAdapter = {
 		ecosystem: 'solana',
 		getAccount: solanaAccount,
 		subscribe(listener) {
 			return appKit.subscribeAccount(() => listener(solanaAccount()), 'solana');
 		},
-		async connect() {
-			await appKit.open({ view: 'Connect', namespace: 'solana' });
-		},
+		connect: () => openPicker('solana'),
 		async disconnect() {
 			await appKit.disconnect('solana');
 		},
@@ -155,6 +188,7 @@ async function buildAppKitWallets(args: CreateAppKitWalletsArgs): Promise<Wallet
 			connection: Connection,
 			signers?: Signer[],
 		) {
+			await useClusterOf(connection);
 			const provider = appKit.getProvider<SolanaProviderLike>('solana');
 			if (!provider) throw new Error('No Solana wallet is connected');
 			return signAndSendSolanaTransaction(provider, transaction, connection, signers);

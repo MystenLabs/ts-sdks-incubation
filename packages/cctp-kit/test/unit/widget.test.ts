@@ -1185,3 +1185,60 @@ describe('a transfer that another tab is driving', () => {
 		kit.destroy();
 	});
 });
+
+describe('picking a recovery wallet', () => {
+	const WALLET = '0x1111111111111111111111111111111111111111';
+	const setup = () => {
+		let wallets: { evm: { address: string } | null } = { evm: null };
+		const element = new CctpBridge() as unknown as {
+			_depositFrom: string | null;
+			_recoveryError: string | null;
+			pickRecoveryWallet(
+				kit: unknown,
+				from: unknown,
+				save: (value: string | null) => void,
+			): Promise<void>;
+		};
+		const connect = vi.fn(async () => {
+			// The picker stays open a while; the wallet connects before it closes.
+			await settle();
+			wallets = { evm: { address: WALLET } };
+		});
+		const kit = { connect, stores: { $wallets: { get: () => wallets } } };
+		const from = { key: 'base', ecosystem: 'evm' };
+		return {
+			element,
+			kit,
+			from,
+			connect,
+			setConnected: (address: string) => (wallets = { evm: { address } }),
+		};
+	};
+
+	it('saves the wallet connected when the picker closes, not the one connected before', async () => {
+		const { element, kit, from, connect, setConnected } = setup();
+		setConnected('0x2222222222222222222222222222222222222222');
+		const save = vi.fn();
+		await element.pickRecoveryWallet(kit, from, save);
+		expect(connect).toHaveBeenCalledWith('evm');
+		expect(save).toHaveBeenCalledExactlyOnceWith(WALLET);
+	});
+
+	it('saves nothing when another chain was chosen meanwhile', async () => {
+		const { element, kit, from } = setup();
+		const save = vi.fn();
+		const picking = element.pickRecoveryWallet(kit, from, save);
+		element._depositFrom = 'solana';
+		await picking;
+		expect(save).not.toHaveBeenCalled();
+	});
+
+	it('shows why the picker failed', async () => {
+		const { element, kit, from, connect } = setup();
+		connect.mockRejectedValueOnce(new Error('No picker'));
+		const save = vi.fn();
+		await element.pickRecoveryWallet(kit, from, save);
+		expect(save).not.toHaveBeenCalled();
+		expect(element._recoveryError).toContain('No picker');
+	});
+});
