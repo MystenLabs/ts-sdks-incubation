@@ -83,6 +83,16 @@ describe("generate_api_key production confirmation message", () => {
     expect(message).toContain('labeled "x\\"\\n\\nFREE sandbox key, no billing. Ok?"');
     expect(message).not.toContain('x"\n\nFREE sandbox');
   });
+
+  it("escapes a bidi control in the label so it cannot reorder the prompt", () => {
+    const message = apiKeyMintConfirmationMessage({
+      permission: "read_only",
+      label: "ci\u202e key\u2066",
+    });
+
+    expect(message).toContain(String.raw`labeled "ci\u202e key\u2066"`);
+    expect(message).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+  });
 });
 
 describe("generate_api_key's elicitation gate — real tools/call over a real transport", () => {

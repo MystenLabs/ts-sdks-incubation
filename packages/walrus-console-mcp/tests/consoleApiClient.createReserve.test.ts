@@ -187,6 +187,62 @@ describe("createBucket", () => {
     expect(apiError.status).toBe(409);
   });
 
+  // Console's 422 body for a plan cap carries no `error` text, only these fields.
+  it.each([
+    [
+      { limit: "buckets", limit_value: 3 },
+      /bucket limit of 3 buckets is reached\. Delete a bucket or upgrade the plan/,
+    ],
+    [{ limit: "users", limit_value: 5 }, /member limit of 5 members is reached/],
+    [{ limit: "storage" }, /storage limit is reached/],
+    [{}, /A limit of this plan is reached/],
+  ])("reads a 422 plan limit %o as a sentence, keeping its code", async (fields, message) => {
+    const { layer } = harness(
+      { code: "plan_limit_exceeded", current_tier: "free", upgrade_url: "/account", ...fields },
+      422,
+    );
+
+    const error = await runFail(layer, (api) =>
+      api.createBucket(SpaceId.make("space-1"), "notes", OWNER, []),
+    );
+
+    expect(error).toBeInstanceOf(ConsoleApiError);
+    expect(error).toMatchObject({ code: "plan_limit_exceeded", status: 422 });
+    expect((error as ConsoleApiError).message).toMatch(message);
+  });
+
+  it("keeps Console's own text for a plan limit when it sends one", async () => {
+    const { layer } = harness(
+      {
+        error: 'Plan "free" allows up to 3 buckets.',
+        code: "plan_limit_exceeded",
+        limit: "buckets",
+      },
+      422,
+    );
+
+    const error = await runFail(layer, (api) =>
+      api.createBucket(SpaceId.make("space-1"), "notes", OWNER, []),
+    );
+
+    expect(error).toMatchObject({
+      code: "plan_limit_exceeded",
+      status: 422,
+      message: 'Plan "free" allows up to 3 buckets.',
+    });
+  });
+
+  it("reports the HTTP error status when the response body is JSON null", async () => {
+    const { layer } = harness(null, 502);
+
+    const error = await runFail(layer, (api) =>
+      api.createBucket(SpaceId.make("space-1"), "notes", OWNER, []),
+    );
+
+    expect(error).toBeInstanceOf(ConsoleApiError);
+    expect(error).toMatchObject({ status: 502, message: "HTTP 502" });
+  });
+
   it("surfaces a 400 authored-members-invalid with code and status on ConsoleApiError", async () => {
     const { layer } = harness(
       { error: "member is not an active signer", code: "bucket_create_authored_members_invalid" },
@@ -203,6 +259,27 @@ describe("createBucket", () => {
     const apiError = error as ConsoleApiError;
     expect(apiError.code).toBe("bucket_create_authored_members_invalid");
     expect(apiError.status).toBe(400);
+  });
+
+  // A name conflict can identify the folder holding the name.
+  it.each([
+    ["carries the bucket id a name conflict names", { bucket_id: "bucket-held" }, "bucket-held"],
+    ["leaves it out when Console names none", {}, undefined],
+    ["ignores a bucket id that is not a string", { bucket_id: 42 }, undefined],
+    ["ignores an empty bucket id", { bucket_id: "" }, undefined],
+    ["ignores an oversized bucket id", { bucket_id: "x".repeat(1024) }, undefined],
+  ] as const)("%s", async (_, extra, expected) => {
+    const { layer } = harness(
+      { error: 'Bucket name "notes" already exists', code: "bucket_name_conflict", ...extra },
+      409,
+    );
+
+    const error = (await runFail(layer, (api) =>
+      api.createBucket(SpaceId.make("space-1"), "notes", OWNER, []),
+    )) as ConsoleApiError;
+
+    expect(error.code).toBe("bucket_name_conflict");
+    expect(error.bucketId).toBe(expected);
   });
 });
 
