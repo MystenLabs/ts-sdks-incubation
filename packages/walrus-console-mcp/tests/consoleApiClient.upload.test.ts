@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsoleConfigTag } from "../src/config";
 import { ConsoleApiClient } from "../src/console/ConsoleApiClient";
 import type { BucketId } from "../src/console/types";
+import { UnapprovedRedirectError } from "../src/safeFetch";
 
 // COMG-602 — upload rejection surface.
 //
@@ -178,6 +179,19 @@ describe("uploadBucketFile — other failures stay in ConsoleApiError", () => {
     // from server-side rejections by the absent `status` field + generic tag.
     expect((err as { status?: number }).status).toBeUndefined();
     expect(err.message).toMatch(/upload failed/i);
+    // The request may have reached Console before the connection dropped.
+    expect((err as { noAnswer?: boolean }).noAnswer).toBe(true);
+  });
+
+  it("does not mark a refused redirect as unanswered: Console did answer", async () => {
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(
+      new UnapprovedRedirectError("https://elsewhere.example/upload"),
+    );
+
+    const err = (await runUpload("ok.txt")) as { _tag: string; message: string };
+    expect(err._tag).toBe("ConsoleApiError");
+    expect(err.message).toMatch(/unapproved host/);
+    expect((err as { noAnswer?: boolean }).noAnswer).toBeUndefined();
   });
 });
 
@@ -204,7 +218,51 @@ describe("uploadBucketFile — the error body is bounded (F9)", () => {
   });
 });
 
+describe("uploadBucketFile never forwards a raw response body", () => {
+  it("names only the status when the error body is not Console's own JSON shape", async () => {
+    // An unparseable body — a proxy's HTML error page, or anything else a
+    // compromised/impersonated Console could choose to send — must not ride
+    // into this message: it reaches an MCP tool result verbatim, read by
+    // whatever's on the other end of the session. This used to leak even on
+    // the generic (non-415/413) fallback, ignoring the parsed `message`
+    // entirely in favor of the raw body.
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      new Response(
+        '<html><body>upstream timeout, please <a href="javascript:...">retry</a></body></html>',
+        { status: 502 },
+      ),
+    );
+
+    const err = (await runUpload("ok.txt")) as { _tag: string; message: string };
+    expect(err._tag).toBe("ConsoleApiError");
+    expect(err.message).toBe("Upload failed with status 502");
+    expect(err.message).not.toContain("html");
+    expect(err.message).not.toContain("javascript");
+  });
+
+  it("still surfaces Console's own structured message when the body IS its JSON shape", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      jsonResponse(500, { code: "internal_error", message: "Something went wrong upstream." }),
+    );
+
+    const err = (await runUpload("ok.txt")) as { _tag: string; message: string; code?: string };
+    expect(err._tag).toBe("ConsoleApiError");
+    expect(err.message).toBe("Upload failed with status 500: Something went wrong upstream.");
+    expect(err.code).toBe("internal_error");
+  });
+});
+
 describe("uploadBucketFile — a 202 whose body cannot be read (F8)", () => {
+  it.each([null, {}, { data: { id: 42 } }, { data: { id: "." } }])(
+    "handles an accepted response without a usable file ID in %j",
+    async (body) => {
+      vi.mocked(globalThis.fetch).mockResolvedValueOnce(jsonResponse(202, body));
+      const error = (await runUpload("report.pdf")) as { _tag: string; message: string };
+      expect(error._tag).toBe("ConsoleApiError");
+      expect(error.message).toMatch(/accepted.*list_files/i);
+    },
+  );
+
   it("reports the upload as ACCEPTED and points to list_files/get_file_status, not a re-upload", async () => {
     // 202 = accepted; an unreadable body is not an upload failure. The message
     // must not read like one, or an agent re-uploads and duplicates the file.
@@ -323,5 +381,53 @@ describe("uploadBucketFile — the bound form fields", () => {
 
     expect(sent.body?.has("contentType")).toBe(false);
     expect(sent.body?.has("contentSize")).toBe(false);
+  });
+});
+
+describe("uploadBucketFile clamps a JSON message on every error path", () => {
+  const huge = "x".repeat(56_000);
+
+  it.each([
+    ["500", 500],
+    ["415", 415],
+    ["413", 413],
+  ])("bounds the message on a %s", async (_label, status) => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      jsonResponse(status, { code: "x", message: huge }),
+    );
+
+    const err = (await runUpload("ok.txt")) as { message: string };
+    expect(err.message.length).toBeLessThanOrEqual(501 + "Upload failed with status 500: ".length);
+  });
+});
+
+describe("uploadBucketFile — rate limit (429)", () => {
+  // Console's per-key upload limit (BlobService.checkRateLimit) answers 429
+  // with Retry-After; a bulk upload waits that long instead of stopping.
+  it("carries Retry-After as retryAfterSeconds", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in 4 seconds." }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "4" },
+      }),
+    );
+
+    const err = (await runUpload("a.txt")) as {
+      _tag: string;
+      status?: number;
+      retryAfterSeconds?: number;
+    };
+    expect(err._tag).toBe("ConsoleApiError");
+    expect(err.status).toBe(429);
+    expect(err.retryAfterSeconds).toBe(4);
+  });
+
+  it("leaves retryAfterSeconds unset without the header, rather than reading it as 0", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      jsonResponse(429, { error: "Rate limit exceeded." }),
+    );
+
+    const err = (await runUpload("a.txt")) as { retryAfterSeconds?: number };
+    expect(err.retryAfterSeconds).toBeUndefined();
   });
 });

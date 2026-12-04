@@ -124,6 +124,7 @@ try {
 
 	for (const pkg of packages) {
 		syncBundleManifestVersion(pkg);
+		syncShrinkwrapVersion(pkg);
 	}
 } finally {
 	rmSync(temporaryDirectory, { recursive: true, force: true });
@@ -151,4 +152,27 @@ function syncBundleManifestVersion(pkg) {
 		throw new Error(`Could not update the version in ${bundleManifestPath}`);
 	}
 	writeFileSync(bundleManifestPath, updated);
+}
+
+/**
+ * Copy the package version into `npm-shrinkwrap.json` (its own `version` and
+ * the root entry's), which npm publishes beside package.json. Edits the two
+ * lines in place to keep the file's formatting.
+ */
+function syncShrinkwrapVersion(pkg) {
+	const shrinkwrapPath = join(pkg.directory, 'npm-shrinkwrap.json');
+	if (!existsSync(shrinkwrapPath)) return;
+
+	const { version } = readManifest(pkg.manifestPath);
+	const source = readFileSync(shrinkwrapPath, 'utf8');
+	const isSynced = (json) => json.version === version && json.packages?.['']?.version === version;
+	if (isSynced(JSON.parse(source))) return;
+
+	const updated = source
+		.replace(/^(\s{2}"version":\s*)"[^"]*"/m, `$1"${version}"`)
+		.replace(/("":\s*\{\s*"name":\s*"[^"]*",\s*"version":\s*)"[^"]*"/, `$1"${version}"`);
+	if (!isSynced(JSON.parse(updated))) {
+		throw new Error(`Could not update the version in ${shrinkwrapPath}`);
+	}
+	writeFileSync(shrinkwrapPath, updated);
 }

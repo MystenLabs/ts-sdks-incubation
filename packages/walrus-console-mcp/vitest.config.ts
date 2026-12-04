@@ -6,6 +6,7 @@ export default defineConfig({
     environment: "node",
     restoreMocks: true,
     include: ["tests/**/*.test.ts"],
+    setupFiles: ["tests/helpers/isolateConfigHome.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html"],

@@ -19,6 +19,7 @@ interface ShrinkwrapPackage {
   readonly version?: string;
 }
 interface Shrinkwrap {
+  readonly version?: string;
   readonly packages?: Readonly<Record<string, ShrinkwrapPackage>>;
 }
 
@@ -51,8 +52,18 @@ try {
 }
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
+  version?: string;
   dependencies?: Record<string, string>;
 };
+
+// npm publishes the shrinkwrap beside package.json; its root entry names this package's version.
+const rootVersion = shrinkwrap.packages?.[""]?.version;
+if (shrinkwrap.version !== pkg.version || rootVersion !== pkg.version) {
+  failures.push(
+    `npm-shrinkwrap.json is at version ${String(shrinkwrap.version)} (root entry ` +
+      `${String(rootVersion)}), but package.json is at ${String(pkg.version)}.`,
+  );
+}
 
 const { missing, outOfRange } = findStaleDependencies(
   pkg.dependencies ?? {},

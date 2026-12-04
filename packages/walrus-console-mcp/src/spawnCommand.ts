@@ -1,6 +1,7 @@
 import { execFileSync, type StdioOptions } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { SECRET_ENV_VARS } from "./redaction.js";
 
 /**
  * Run an external command (`npm`, `claude`, `codex`, `gemini`) by name, in a way
@@ -157,16 +158,21 @@ const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
  *     would toggle cmd's quote state and the `&` would become a command
  *     separator.
  *
- * This is qntm's original, NOT what cross-spawn does today. cross-spawn 7.0.6
- * replaced the greedy `(\\*)` with a lazy lookahead to avoid a ReDoS, and that
- * mangles every run of two or more backslashes before a quote or the end of the
- * argument. Do not "align" this with cross-spawn. The greedy form is quadratic
- * on a pathological run of backslashes, which is unreachable here: the
- * arguments are a pinned package spec, env-derived paths, and fixed CLI flags.
+ * This is qntm's original regex form, and not what cross-spawn does. cross-spawn
+ * 7.0.6 replaced the greedy `(\\*)` with a lazy lookahead to avoid a ReDoS, which
+ * mangled every run of two or more backslashes before a quote or the end of the
+ * argument, and double-escaped only for `node_modules/.bin/*.cmd`. cross-spawn 7.1
+ * no longer caret-escapes batch-file arguments at all: it quotes them, doubling
+ * embedded quotes (Rust's approach after BatBadBut, CVE-2024-24576), and rewrites
+ * `%` as `%%cd:~,%`, because a caret does not stop `%VAR%` expansion when a
+ * variable named `VAR^` exists. Do not "align" this with any cross-spawn release
+ * without re-running the Windows tests. Both caveats of the caret form here (the
+ * greedy regex is quadratic on a pathological run of backslashes; `%` is only
+ * caret-escaped) are unreachable: the arguments are a pinned package spec,
+ * env-derived paths, and fixed CLI flags, never agent text.
  *
- * cross-spawn double-escapes only for `node_modules/.bin/*.cmd`. Doing it for
- * every batch file is right for the targets here: `npm.cmd` and npm's cmd-shim
- * both forward `%*` on a plain top-level line.
+ * Double-escaping every batch file is right for the targets here: `npm.cmd` and
+ * npm's cmd-shim both forward `%*` on a plain top-level line.
  *
  * A newline cannot survive `cmd.exe` in any form, and NUL cannot be passed at all,
  * so both are refused rather than silently truncating the command.
@@ -252,8 +258,14 @@ export function runCommand(
   args: readonly string[],
   opts: { stdio?: StdioOptions } = {},
 ): void {
-  const { file, args: argv, windowsVerbatimArguments } = commandInvocation(bin, args);
+  // npm and client registration only need the launcher, never the Console credentials.
+  const secretNames = new Set<string>(SECRET_ENV_VARS);
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !secretNames.has(name.toUpperCase())),
+  );
+  const { file, args: argv, windowsVerbatimArguments } = commandInvocation(bin, args, { env });
   execFileSync(file, argv, {
+    env,
     stdio: opts.stdio ?? "ignore",
     ...(windowsVerbatimArguments ? { windowsVerbatimArguments } : {}),
   });

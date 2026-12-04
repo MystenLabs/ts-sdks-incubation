@@ -2,8 +2,11 @@ import { HttpClientError, HttpClientRequest } from "@effect/platform";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   clearSecrets,
+  DEBUG_ERRORS_ENV,
+  debugErrorsEnabled,
   formatToolError,
   installLogRedaction,
+  quoteForDisplay,
   REDACTION_PLACEHOLDER,
   redactString,
   redactValue,
@@ -125,6 +128,41 @@ describe("formatToolError", () => {
 
     expect(out).toContain("RequestError");
     expect(out).toContain("Refused to follow a redirect to an unapproved host: evil.example.com");
+  });
+
+  it("withholds the stack trace by default", () => {
+    const err = new Error("bucket not found");
+    const out = formatToolError("get_bucket", err, {});
+
+    expect(out).toContain("bucket not found");
+    expect(out).not.toContain(err.stack);
+    expect(out).not.toContain("at ");
+  });
+
+  it("includes the stack trace when CONSOLE_MCP_DEBUG is set", () => {
+    const err = new Error("bucket not found");
+    const out = formatToolError("get_bucket", err, { [DEBUG_ERRORS_ENV]: "1" });
+
+    expect(out).toContain(err.stack);
+  });
+
+  it("does not enable debug output for an arbitrary truthy-looking value", () => {
+    const err = new Error("bucket not found");
+    const out = formatToolError("get_bucket", err, { [DEBUG_ERRORS_ENV]: "yes" });
+
+    expect(out).not.toContain(err.stack);
+  });
+});
+
+describe("debugErrorsEnabled", () => {
+  it.each(["1", "true", "TRUE", "True"])("treats %j as enabled", (value) => {
+    expect(debugErrorsEnabled({ [DEBUG_ERRORS_ENV]: value })).toBe(true);
+  });
+
+  it.each([undefined, "", "0", "false", "yes"])("treats %j as disabled", (value) => {
+    expect(debugErrorsEnabled(value === undefined ? {} : { [DEBUG_ERRORS_ENV]: value })).toBe(
+      false,
+    );
   });
 });
 
@@ -260,5 +298,19 @@ describe("CONSOLE_CREDENTIAL_BUNDLE", () => {
     expect(redactString(`bundle=${BUNDLE}`)).not.toContain(API_KEY);
     const disclosure = `owner=${OWNER_ADDRESS} manager=${KEY_ADMIN_ADDRESS}`;
     expect(redactString(disclosure)).toBe(disclosure);
+  });
+});
+
+// Invisible format characters must not reach confirmation prompts as they are, or a prompt
+// could show a name that differs from the one acted on.
+describe("quoteForDisplay and invisible format characters", () => {
+  it.each([
+    ["ZERO WIDTH SPACE", "\u200b", String.raw`"a\u200bb"`],
+    ["BYTE ORDER MARK", "\ufeff", String.raw`"a\ufeffb"`],
+    ["SOFT HYPHEN", "\u00ad", String.raw`"a\u00adb"`],
+    ["TAG LATIN SMALL LETTER A", "\u{e0061}", String.raw`"a\udb40\udc61b"`],
+    ["LANGUAGE TAG", "\u{e0001}", String.raw`"a\udb40\udc01b"`],
+  ])("shows %s as an escape, not as itself", (_name, char, expected) => {
+    expect(quoteForDisplay(`a${char}b`)).toBe(expected);
   });
 });
