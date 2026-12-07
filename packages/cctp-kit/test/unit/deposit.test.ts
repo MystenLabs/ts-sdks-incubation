@@ -19,7 +19,8 @@ const base = { chain: chain('base'), contract: DEPOSIT_CONTRACTS.testnet.base! }
 const solana = { chain: chain('solana'), contract: DEPOSIT_CONTRACTS.testnet.solana! };
 
 // The same vectors the claimer's src/deposit/deposit.test.ts pins, generated from the contracts'
-// own TypeScript (cctpv2-claimer deposit-addresses/src) on 2026-11-25.
+// own TypeScript (cctpv2-claimer deposit-addresses/src) on 2026-11-25; the EVM ones re-read from
+// the deployed Base Sepolia factory 0xBb4C…3462 on 2026-12-07.
 const SUI = `0x${'ab'.repeat(32)}`;
 
 describe('deposit addresses', () => {
@@ -30,9 +31,9 @@ describe('deposit addresses', () => {
 				recipient: SUI,
 				owner: '0x1111111111111111111111111111111111111111',
 			}).address,
-		).toBe('0x5022fddafed03fCBC80636Ea9fc26a1b1Fc0cF21');
+		).toBe('0x149249E79d59778244Cc8338dC2869Af4fDd2af1');
 		expect(deriveDepositAddress({ ...base, recipient: SUI }).address).toBe(
-			'0x47482f8c8C5ea531a3E8FDFb19202CE847c9180f',
+			'0x821cEa057e6A7B869C4B64469D435EC9723F879B',
 		);
 	});
 
@@ -58,7 +59,7 @@ describe('deposit addresses', () => {
 	it('treat the Sui address case-insensitively', () => {
 		expect(
 			deriveDepositAddress({ ...base, recipient: SUI.toUpperCase().replace('0X', '0x') }).address,
-		).toBe('0x47482f8c8C5ea531a3E8FDFb19202CE847c9180f');
+		).toBe('0x821cEa057e6A7B869C4B64469D435EC9723F879B');
 	});
 
 	it('refuse what is not an address', () => {
@@ -72,11 +73,11 @@ describe('deposit addresses', () => {
 	});
 
 	it('need the keeper fee plus enough to land 0.1 USDC under the fee cap', () => {
-		expect(minimumDeposit(base.contract)).toBe(200_051n);
+		expect(minimumDeposit(base.contract)).toBe(201_011n);
 	});
 });
 
-const DEPOSIT = '0x47482f8c8C5ea531a3E8FDFb19202CE847c9180f';
+const DEPOSIT = '0x821cEa057e6A7B869C4B64469D435EC9723F879B';
 const EMPTY: DepositProcessAnswer = { status: 'empty', depositAddress: DEPOSIT };
 
 function harness(
@@ -273,7 +274,7 @@ describe('recovery', () => {
 			amount: 150_000n,
 			decimals: 6,
 		});
-		expect(token.address).toBe('0xEAcED2C1480fe703Ba0AD3409Bfbf9676c2DB6a6');
+		expect(token.address).toBe('0xBb4Cc40008778338cb7AA7b2719b1A077B043462');
 		const [sui, target, value, data] = token.args;
 		expect([sui, target, value]).toEqual([SUI, '0x036CbD53842c5426634e7929541eC2318f3dCF7e', 0n]);
 		expect(

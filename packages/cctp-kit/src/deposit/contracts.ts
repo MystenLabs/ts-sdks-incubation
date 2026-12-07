@@ -30,16 +30,16 @@ export type DepositContract =
 export const MIN_NET_TO_SUI = 100_000n;
 
 const FORWARDER_CODE_HASH =
-	'0xfab669c66449ae84215c1d714382e34c25a51b1178030c245574fc156445190a' as const;
+	'0x9ddd721bcd95e13b1b90de7154cc441389dd92dc27caf9768ad07416f98aed61' as const;
 
 export const DEPOSIT_CONTRACTS: Record<Network, Partial<Record<ChainKey, DepositContract>>> = {
 	testnet: {
 		base: {
 			ecosystem: 'evm',
-			factory: '0xEAcED2C1480fe703Ba0AD3409Bfbf9676c2DB6a6',
+			factory: '0xBb4Cc40008778338cb7AA7b2719b1A077B043462',
 			forwarderCodeHash: FORWARDER_CODE_HASH,
 			keeperFee: 100_000n,
-			maxCircleFeeBps: 5n,
+			maxCircleFeeBps: 100n,
 		},
 		solana: {
 			ecosystem: 'solana',
