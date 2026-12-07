@@ -1,7 +1,17 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createPublicClient, fallback, http, parseAbi, parseEventLogs } from 'viem';
+import {
+	AtomicReadyWalletRejectedUpgradeError,
+	AtomicityNotSupportedError,
+	createPublicClient,
+	encodeFunctionData,
+	fallback,
+	http,
+	parseAbi,
+	parseEventLogs,
+	UnsupportedNonOptionalCapabilityError,
+} from 'viem';
 import type { Hex, PublicClient, WalletClient } from 'viem';
 import type { EvmChainDefinition } from '../chains/types.js';
 import { TransactionRevertedError } from '../utils/errors.js';
@@ -117,16 +127,139 @@ export async function evmDepositForBurn(
 		address: chain.tokenMessengerV2,
 		abi: TOKEN_MESSENGER_V2_ABI,
 		functionName: 'depositForBurn',
-		args: [
-			params.amount,
-			params.destinationDomain,
-			params.mintRecipient,
-			chain.usdcAddress,
-			params.destinationCaller ?? ZERO_BYTES32,
-			params.maxFee,
-			params.minFinalityThreshold,
+		args: depositForBurnArgs(chain, params),
+	});
+}
+
+function depositForBurnArgs(chain: EvmChainDefinition, params: EvmDepositForBurnParams) {
+	return [
+		params.amount,
+		params.destinationDomain,
+		params.mintRecipient,
+		chain.usdcAddress,
+		params.destinationCaller ?? ZERO_BYTES32,
+		params.maxFee,
+		params.minFinalityThreshold,
+	] as const;
+}
+
+function depositForBurnData(chain: EvmChainDefinition, params: EvmDepositForBurnParams): Hex {
+	return encodeFunctionData({
+		abi: TOKEN_MESSENGER_V2_ABI,
+		functionName: 'depositForBurn',
+		args: depositForBurnArgs(chain, params),
+	});
+}
+
+/** How long to wait for a wallet to say what it can do before going the two-transaction way. */
+const CAPABILITIES_LIMIT_MS = 3_000;
+
+/**
+ * Whether the wallet can run several calls as one transaction on `chain` (EIP-5792 `atomic`):
+ * `supported` already, or `ready` to once the user lets it upgrade the account (EIP-7702). Any
+ * other answer, an error or no answer in time means no.
+ */
+export async function evmCanBatch(
+	walletClient: WalletClient,
+	chain: EvmChainDefinition,
+): Promise<boolean> {
+	const ask = (async () => {
+		const capabilities = await walletClient.getCapabilities({
+			account: requireAccount(walletClient),
+			chainId: chain.chainId,
+		});
+		const status = (capabilities as { atomic?: { status?: string } }).atomic?.status;
+		return status === 'supported' || status === 'ready';
+	})();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<false>((resolve) => {
+		timer = setTimeout(() => resolve(false), CAPABILITIES_LIMIT_MS);
+	});
+	try {
+		return await Promise.race([ask.catch(() => false), late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * Whether the wallet turned an atomic batch down for what it is, not because the user refused to
+ * sign: it cannot batch after all, or the user would not let it upgrade the account. Both mean
+ * the approval and the burn can still go as two transactions.
+ */
+export function isBatchUnavailable(error: unknown): boolean {
+	for (let e = error as { code?: unknown; cause?: unknown } | undefined; e; e = e.cause as never) {
+		if (
+			e.code === AtomicReadyWalletRejectedUpgradeError.code ||
+			e.code === AtomicityNotSupportedError.code ||
+			e.code === UnsupportedNonOptionalCapabilityError.code
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Approve exactly `amount` and burn it in one atomic batch (EIP-5792 `wallet_sendCalls`): one
+ * prompt and one transaction. Resolves with the batch id once the wallet has accepted it; the burn
+ * hash comes from `evmBatchBurnHash`.
+ */
+export async function evmApproveAndBurn(
+	walletClient: WalletClient,
+	chain: EvmChainDefinition,
+	params: EvmDepositForBurnParams,
+): Promise<string> {
+	const { id } = await walletClient.sendCalls({
+		account: requireAccount(walletClient),
+		chain: chain.viemChain,
+		forceAtomic: true,
+		calls: [
+			{
+				to: chain.usdcAddress,
+				data: encodeFunctionData({
+					abi: ERC20_ABI,
+					functionName: 'approve',
+					args: [chain.tokenMessengerV2, params.amount],
+				}),
+			},
+			{ to: chain.tokenMessengerV2, data: depositForBurnData(chain, params) },
 		],
 	});
+	return id;
+}
+
+/** How long one look at a batch waits for it to land. A retry looks again. */
+const BATCH_WAIT_MS = 180_000;
+
+/**
+ * The hash of the transaction that burned in batch `id`, once it has landed; null when it failed,
+ * which, the batch being atomic, burned nothing. Throws when the wallet cannot tell yet.
+ */
+export async function evmBatchBurnHash(
+	walletClient: WalletClient,
+	chain: EvmChainDefinition,
+	id: string,
+): Promise<Hex | null> {
+	const result = await walletClient.waitForCallsStatus({ id, timeout: BATCH_WAIT_MS });
+	if (result.status === 'failure') return null;
+	if (result.status !== 'success') {
+		throw new Error(`The approval and burn on ${chain.name} have not landed yet.`);
+	}
+	const receipts = result.receipts ?? [];
+	// The receipt whose logs hold the burn; a wallet that splits the batch still has exactly one.
+	const burned = receipts.find(
+		(receipt) =>
+			receipt.status === 'success' &&
+			parseEventLogs({
+				abi: TOKEN_MESSENGER_V2_ABI,
+				eventName: 'DepositForBurn',
+				logs: receipt.logs as never,
+			}).length > 0,
+	);
+	if (burned) return burned.transactionHash;
+	if (receipts.some((receipt) => receipt.status !== 'success')) return null;
+	throw new Error(`The wallet reported the batch on ${chain.name} but no burn in it.`);
 }
 
 export async function evmReceiveMessage(

@@ -10,12 +10,16 @@ import type {
 } from '../chains/types.js';
 import {
 	approveEvmUsdc,
+	evmApproveAndBurn,
+	evmBatchBurnHash,
+	evmCanBatch,
 	evmDepositForBurn,
 	evmIsNonceUsed,
 	evmReceiveMessage,
 	getEvmNativeBalance,
 	getEvmUsdcAllowance,
 	getEvmUsdcBalance,
+	isBatchUnavailable,
 	isEvmContract,
 	waitForEvmReceipt,
 } from '../engine/evm.js';
@@ -392,9 +396,46 @@ async function burn(
 			const walletClient = await wallets.evm.getWalletClient(from);
 			const owner = walletClient.account?.address;
 			assertSender(transfer, from, owner);
+			const params = {
+				amount,
+				destinationDomain: to.domain,
+				mintRecipient: bytesToHex(mintRecipient),
+				maxFee,
+				minFinalityThreshold,
+			};
+			// A batch sent earlier, by a run that went away before it landed: if it burned, that is
+			// this transfer's burn. Only an answer that it failed lets the transfer burn again.
+			const batched = async (id: string) => {
+				update({ status: 'burning' });
+				const hash = await untilAborted(evmBatchBurnHash(walletClient, from, id), ctx.signal);
+				update(
+					hash ? { sourceTxHash: hash, sourceBatchId: undefined } : { sourceBatchId: undefined },
+				);
+				return hash !== null;
+			};
+			if (transfer.sourceBatchId && (await batched(transfer.sourceBatchId))) return;
 			await assertSourceBalance(from, owner!, amount, ctx);
 			const allowance = await getEvmUsdcAllowance(from, owner!);
 			if (allowance < amount) {
+				// One prompt and one transaction where the wallet can batch (EIP-5792, EIP-7702).
+				if (await evmCanBatch(walletClient, from)) {
+					ctx.signal?.throwIfAborted();
+					update({ status: 'burning' });
+					const id = await payingGas(from, owner, () =>
+						evmApproveAndBurn(walletClient, from, params),
+					).catch((error: unknown) => {
+						// It cannot batch after all, or the user kept the account as it is: two transactions.
+						if (isBatchUnavailable(error)) return null;
+						throw error;
+					});
+					if (id !== null) {
+						update({ sourceBatchId: id });
+						if (await batched(id)) return;
+						throw new TransactionRevertedError(
+							`The approval and burn did not go through on ${from.name}. Nothing was burned.`,
+						);
+					}
+				}
 				ctx.signal?.throwIfAborted();
 				update({ status: 'approving' });
 				await payingGas(from, owner, () => approveEvmUsdc(walletClient, from, amount));
@@ -404,13 +445,7 @@ async function burn(
 			ctx.signal?.throwIfAborted();
 			update({ status: 'burning' });
 			const hash = await payingGas(from, owner, () =>
-				evmDepositForBurn(walletClient, from, {
-					amount,
-					destinationDomain: to.domain,
-					mintRecipient: bytesToHex(mintRecipient),
-					maxFee,
-					minFinalityThreshold,
-				}),
+				evmDepositForBurn(walletClient, from, params),
 			);
 			update({ sourceTxHash: hash });
 			return;

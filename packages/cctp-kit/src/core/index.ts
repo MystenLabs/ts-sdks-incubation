@@ -1182,6 +1182,7 @@ export function createCctpKit(config: CctpKitConfig): CctpKit {
 		const removable =
 			!!stored &&
 			!stored.sourceTxHash &&
+			!stored.sourceBatchId &&
 			!stored.droppedSourceTxHash &&
 			!stored.attestation &&
 			stored.status !== 'complete' &&

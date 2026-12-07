@@ -1025,6 +1025,7 @@ const BALANCE_CHECK_LIMIT_MS = 5_000;
 function neverBurned(transfer: TransferRecord): boolean {
 	return (
 		!transfer.sourceTxHash &&
+		!transfer.sourceBatchId &&
 		!transfer.droppedSourceTxHash &&
 		transfer.status !== 'complete' &&
 		!transfer.attestation
