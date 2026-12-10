@@ -10,7 +10,7 @@ import {
 } from '@solana/web3.js';
 import type { Transaction } from '@solana/web3.js';
 import { atom } from 'nanostores';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getChainRegistry } from '../../src/chains/index.js';
 import { SOLANA_MAINNET } from '../../src/chains/solana.js';
 import { isExpiredOnSui, runTransfer } from '../../src/core/transfer.js';
@@ -35,10 +35,15 @@ vi.mock('../../src/engine/evm.js', async (original) => ({
 	isEvmContract: vi.fn(async () => false),
 	approveEvmUsdc: vi.fn(async () => BURN_HASH),
 	evmDepositForBurn: vi.fn(async () => BURN_HASH),
+	evmCanBatch: vi.fn(async () => false),
+	evmApproveAndBurn: vi.fn(async () => BATCH_ID),
+	evmBatchBurnHash: vi.fn(async () => BATCHED_HASH),
 	waitForEvmReceipt: vi.fn(async (_chain: unknown, hash: string) => hash),
 }));
 
 const BURN_HASH = `0x${'ab'.repeat(32)}` as const;
+const BATCHED_HASH = `0x${'bc'.repeat(32)}` as const;
+const BATCH_ID = '0xba7c4';
 const SUI_ADDRESS = `0x${'cd'.repeat(32)}`;
 const EVM_ADDRESS = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
 const chains = getChainRegistry('mainnet');
@@ -799,6 +804,132 @@ describe('a transfer is burned by the wallet it was started from', () => {
 			).rejects.toThrow(/This transfer was started from 0xcdcd…cdcd on Sui\. Connect that wallet/);
 			expect(signAndExecuteTransaction).not.toHaveBeenCalled();
 		}
+	});
+});
+
+describe('an EVM approval and burn sent as one batch (EIP-5792)', () => {
+	/** Run until the burn is recorded, then stop the run: what follows is the attestation. */
+	async function burnOnce(over: Partial<TransferRecord> = {}) {
+		const controller = new AbortController();
+		const updates: TransferRecord[] = [];
+		const run = runTransfer(record(over), {
+			dAppKit: suiDAppKit().dAppKit,
+			wallets: evmWallets(),
+			iris: new IrisClient('mainnet', { fetch: vi.fn<typeof fetch>() }),
+			chains,
+			signal: controller.signal,
+			onUpdate: (t) => {
+				updates.push(t);
+				if (t.sourceTxHash) controller.abort(new Error('burned'));
+			},
+		});
+		const error = await run.then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		return { updates, error, last: updates.at(-1) };
+	}
+	afterEach(() => vi.mocked(evm.evmCanBatch).mockReset().mockResolvedValue(false));
+	const rpcError = (code: number) => Object.assign(new Error(`wallet error ${code}`), { code });
+
+	beforeEach(() => {
+		vi.mocked(evm.evmCanBatch).mockReset().mockResolvedValue(false);
+		for (const fn of [
+			evm.approveEvmUsdc,
+			evm.evmDepositForBurn,
+			evm.evmApproveAndBurn,
+			evm.evmBatchBurnHash,
+		]) {
+			vi.mocked(fn).mockClear();
+		}
+	});
+
+	it('approves and burns in one prompt when the wallet can batch', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		const { updates, last } = await burnOnce();
+		expect(evm.evmApproveAndBurn).toHaveBeenCalledTimes(1);
+		expect(evm.approveEvmUsdc).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).not.toHaveBeenCalled();
+		// The batch id is kept before its outcome is awaited, and dropped once the burn hash is known.
+		expect(updates.some((u) => u.sourceBatchId === BATCH_ID && !u.sourceTxHash)).toBe(true);
+		expect(last).toMatchObject({ sourceTxHash: BATCHED_HASH });
+		expect(last?.sourceBatchId).toBeUndefined();
+		expect(updates.map((u) => u.status)).not.toContain('approving');
+	});
+
+	it('does not batch when the allowance already covers the burn', async () => {
+		vi.mocked(evm.evmCanBatch).mockResolvedValue(true);
+		const { last } = await burnOnce();
+		expect(evm.evmApproveAndBurn).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).toHaveBeenCalledTimes(1);
+		expect(last?.sourceTxHash).toBe(BURN_HASH);
+	});
+
+	it('goes the two-transaction way when the user keeps the account as it is', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(rpcError(5750));
+		const { updates, last } = await burnOnce();
+		expect(evm.approveEvmUsdc).toHaveBeenCalledTimes(1);
+		expect(evm.evmDepositForBurn).toHaveBeenCalledTimes(1);
+		expect(updates.map((u) => u.status)).toContain('approving');
+		expect(last).toMatchObject({ sourceTxHash: BURN_HASH });
+		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
+	it('stops when the user refuses to sign, without asking again', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(rpcError(4001));
+		const { error, last } = await burnOnce();
+		expect(error).toBeInstanceOf(Error);
+		expect(evm.approveEvmUsdc).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).not.toHaveBeenCalled();
+		expect(last).toMatchObject({ status: 'failed' });
+		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
+	it('fails a batch that did not go through, so it can be tried again', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmBatchBurnHash).mockResolvedValueOnce(null);
+		const { error, last } = await burnOnce();
+		expect(error).toBeInstanceOf(TransactionRevertedError);
+		expect(last).toMatchObject({ status: 'failed' });
+		expect(last?.sourceBatchId).toBeUndefined();
+		expect(last?.sourceTxHash).toBeUndefined();
+	});
+
+	it('takes the burn of a batch sent before, instead of burning again', async () => {
+		const { last } = await burnOnce({ status: 'burning', sourceBatchId: BATCH_ID });
+		expect(evm.evmBatchBurnHash).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.anything(),
+			BATCH_ID,
+		);
+		expect(evm.evmApproveAndBurn).not.toHaveBeenCalled();
+		expect(evm.approveEvmUsdc).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).not.toHaveBeenCalled();
+		expect(last).toMatchObject({ sourceTxHash: BATCHED_HASH });
+		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
+	it('burns again only once the wallet says the earlier batch failed', async () => {
+		vi.mocked(evm.evmBatchBurnHash).mockResolvedValueOnce(null);
+		const { last } = await burnOnce({ status: 'failed', sourceBatchId: BATCH_ID });
+		expect(evm.evmDepositForBurn).toHaveBeenCalledTimes(1);
+		expect(last).toMatchObject({ sourceTxHash: BURN_HASH });
+		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
+	it('keeps the batch and burns nothing while the wallet cannot say what became of it', async () => {
+		vi.mocked(evm.evmBatchBurnHash).mockRejectedValueOnce(rpcError(5730));
+		const { error, last } = await burnOnce({ status: 'failed', sourceBatchId: BATCH_ID });
+		expect(error).toBeInstanceOf(Error);
+		expect(evm.evmApproveAndBurn).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).not.toHaveBeenCalled();
+		expect(last).toMatchObject({ status: 'failed', sourceBatchId: BATCH_ID });
 	});
 });
 

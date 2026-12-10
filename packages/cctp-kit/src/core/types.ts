@@ -149,6 +149,11 @@ export interface TransferRecord {
 	status: TransferStatus;
 	sourceTxHash?: string;
 	/**
+	 * An EVM approval and burn sent as one batch (EIP-5792) whose transaction is not known yet. It is
+	 * asked about before the transfer burns again, so a batch that landed is never burned twice.
+	 */
+	sourceBatchId?: string;
+	/**
 	 * A Solana burn that the chain has ruled out: it failed, or it can no longer be included.
 	 * It is looked up once more before the transfer burns again.
 	 */
