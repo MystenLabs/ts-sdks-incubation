@@ -106,6 +106,16 @@ describe('isBatchUnavailable', () => {
 		expect(isBatchUnavailable(coded(5760, true))).toBe(true);
 		expect(isBatchUnavailable(coded(5700))).toBe(true);
 	});
+	it('is true for a wallet that refuses the batch for being locked, wrapped or not', () => {
+		const locked = Object.assign(
+			new Error(
+				'KeyringController - The operation cannot be completed while the controller is locked.',
+			),
+			{ code: -32603 },
+		);
+		expect(isBatchUnavailable(locked)).toBe(true);
+		expect(isBatchUnavailable(Object.assign(new Error('outer'), { cause: locked }))).toBe(true);
+	});
 	it('is false for a user refusal and other errors', () => {
 		expect(isBatchUnavailable(coded(4001))).toBe(false);
 		expect(isBatchUnavailable(new Error('boom'))).toBe(false);
@@ -115,8 +125,10 @@ describe('isBatchUnavailable', () => {
 
 describe('evmApproveAndBurn', () => {
 	it('sends the exact approval and the burn, in that order, as one atomic batch', async () => {
-		const sendCalls = vi.fn(async () => ({ id: '0xba7c4' }));
-		const id = await evmApproveAndBurn(wallet({ sendCalls }), base, {
+		const order: string[] = [];
+		const requestAddresses = vi.fn(async () => (order.push('requestAddresses'), [ACCOUNT]));
+		const sendCalls = vi.fn(async () => (order.push('sendCalls'), { id: '0xba7c4' }));
+		const id = await evmApproveAndBurn(wallet({ requestAddresses, sendCalls }), base, {
 			amount: 1_000_000n,
 			destinationDomain: 8,
 			mintRecipient: `0x${'ab'.repeat(32)}`,
@@ -124,6 +136,8 @@ describe('evmApproveAndBurn', () => {
 			minFinalityThreshold: 1000,
 		});
 		expect(id).toBe('0xba7c4');
+		// Asking for the accounts first is what opens a locked MetaMask to unlock.
+		expect(order).toEqual(['requestAddresses', 'sendCalls']);
 		const [{ calls, forceAtomic }] = sendCalls.mock.calls[0] as unknown as [
 			{ calls: { to: string; data: `0x${string}` }[]; forceAtomic: boolean },
 		];
@@ -176,7 +190,7 @@ describe('evmBatchBurnHash', () => {
 
 describe('through viem and a wallet that speaks EIP-5792', () => {
 	/** A viem wallet client over raw JSON-RPC, answering as a 7702 wallet would on Base. */
-	function rpcWallet(callsStatus: number, atomic = 'ready') {
+	function rpcWallet(callsStatus: number, atomic = 'ready', locked = false) {
 		const requests: { method: string; params?: unknown }[] = [];
 		const request = vi.fn(async ({ method, params }: { method: string; params?: unknown }) => {
 			requests.push({ method, params });
@@ -185,7 +199,17 @@ describe('through viem and a wallet that speaks EIP-5792', () => {
 					return '0x2105';
 				case 'wallet_getCapabilities':
 					return { '0x2105': { atomic: { status: atomic } } };
+				case 'eth_requestAccounts':
+					return [ACCOUNT];
 				case 'wallet_sendCalls':
+					if (locked) {
+						throw Object.assign(
+							new Error(
+								'KeyringController - The operation cannot be completed while the controller is locked.',
+							),
+							{ code: -32603 },
+						);
+					}
 					return { id: '0xba7c4' };
 				case 'wallet_getCallsStatus':
 					return {
@@ -236,11 +260,24 @@ describe('through viem and a wallet that speaks EIP-5792', () => {
 			{ atomicRequired: boolean; chainId: string; calls: { to: string }[] },
 		];
 		expect(sent[0]).toMatchObject({ atomicRequired: true, chainId: '0x2105' });
+		const methods = requests.map((r) => r.method);
+		expect(methods.indexOf('eth_requestAccounts')).toBeLessThan(
+			methods.indexOf('wallet_sendCalls'),
+		);
 		expect(sent[0].calls.map((c) => c.to.toLowerCase())).toEqual([
 			base.usdcAddress.toLowerCase(),
 			base.tokenMessengerV2.toLowerCase(),
 		]);
 		await expect(evmBatchBurnHash(client, base, id)).resolves.toBe(HASH);
+	});
+
+	it('reads a locked MetaMask turning the batch down as no batching, through viem', async () => {
+		const error = await evmApproveAndBurn(rpcWallet(200, 'ready', true).client, base, params).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(Error);
+		expect(isBatchUnavailable(error)).toBe(true);
 	});
 
 	it('reads a failed batch as nothing burned, and an unsupported wallet as no batching', async () => {

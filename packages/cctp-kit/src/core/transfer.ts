@@ -424,7 +424,8 @@ async function burn(
 					const id = await payingGas(from, owner, () =>
 						evmApproveAndBurn(walletClient, from, params),
 					).catch((error: unknown) => {
-						// It cannot batch after all, or the user kept the account as it is: two transactions.
+						// It cannot batch after all, the user kept the account as it is, or the wallet is locked:
+						// two transactions, which a locked wallet asks to be unlocked for.
 						if (isBatchUnavailable(error)) return null;
 						throw error;
 					});

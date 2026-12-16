@@ -878,6 +878,28 @@ describe('an EVM approval and burn sent as one batch (EIP-5792)', () => {
 		expect(last?.sourceBatchId).toBeUndefined();
 	});
 
+	it('goes the two-transaction way when a locked wallet turns the batch down', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(
+			Object.assign(new Error('An internal error was received.'), {
+				code: -32603,
+				cause: Object.assign(
+					new Error(
+						'KeyringController - The operation cannot be completed while the controller is locked.',
+					),
+					{ code: -32603 },
+				),
+			}),
+		);
+		const { updates, last } = await burnOnce();
+		expect(evm.approveEvmUsdc).toHaveBeenCalledTimes(1);
+		expect(evm.evmDepositForBurn).toHaveBeenCalledTimes(1);
+		expect(updates.map((u) => u.status)).toContain('approving');
+		expect(last).toMatchObject({ sourceTxHash: BURN_HASH });
+		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
 	it('stops when the user refuses to sign, without asking again', async () => {
 		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
 		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
