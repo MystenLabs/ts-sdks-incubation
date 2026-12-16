@@ -184,39 +184,61 @@ export async function evmCanBatch(
 
 /**
  * Whether the wallet turned an atomic batch down for what it is, not because the user refused to
- * sign: it cannot batch after all, the user would not let it upgrade the account, or it refused
- * the batch for being locked. All mean the approval and the burn can still go as two
- * transactions, and a wallet that is locked asks to be unlocked for those.
+ * sign: it cannot batch after all, the user would not let it upgrade the account, or it is still
+ * locked after being asked to unlock. All mean the approval and the burn can still go as two
+ * transactions, which a locked wallet opens to be unlocked for.
  */
 export function isBatchUnavailable(error: unknown): boolean {
-	for (
-		let e = error as { code?: unknown; message?: unknown; details?: unknown; cause?: unknown };
-		e;
-		e = e.cause as never
-	) {
-		if (
-			e.code === AtomicReadyWalletRejectedUpgradeError.code ||
-			e.code === AtomicityNotSupportedError.code ||
-			e.code === UnsupportedNonOptionalCapabilityError.code ||
-			WALLET_LOCKED.test(String(e.message ?? '')) ||
-			WALLET_LOCKED.test(String(e.details ?? ''))
-		) {
-			return true;
-		}
-	}
-	return false;
+	return (
+		isWalletLocked(error) ||
+		causes(error).some(
+			(e) =>
+				e.code === AtomicReadyWalletRejectedUpgradeError.code ||
+				e.code === AtomicityNotSupportedError.code ||
+				e.code === UnsupportedNonOptionalCapabilityError.code,
+		)
+	);
 }
 
 /**
- * How a locked wallet refuses a batch. MetaMask says "KeyringController - The operation cannot be
- * completed while the controller is locked." for `wallet_sendCalls`, where for a single
- * transaction it opens and asks to be unlocked.
+ * Whether the wallet refused for being locked. A locked MetaMask turns a batch of more than one
+ * call down at once, with "KeyringController - The operation cannot be completed while the
+ * controller is locked.", where for a single call it opens and asks to be unlocked.
  */
+export function isWalletLocked(error: unknown): boolean {
+	return causes(error).some(
+		(e) =>
+			WALLET_LOCKED.test(String(e.message ?? '')) || WALLET_LOCKED.test(String(e.details ?? '')),
+	);
+}
+
 const WALLET_LOCKED = /\bis locked\b/i;
+
+function causes(error: unknown): { code?: unknown; message?: unknown; details?: unknown }[] {
+	const chain = [];
+	for (
+		let e = error as { cause?: unknown } | undefined;
+		e && chain.length < 10;
+		e = e.cause as never
+	) {
+		chain.push(e as { code?: unknown; message?: unknown; details?: unknown });
+	}
+	return chain;
+}
+
+/**
+ * Open a locked wallet to be unlocked. MetaMask opens for a request for the account permission,
+ * and shows its connect screen once unlocked; asking for the accounts alone, or switching to the
+ * chain it is on, answers at once without opening it, locked or not. Rejects when the user closes
+ * either screen.
+ */
+export async function evmRequestUnlock(walletClient: WalletClient): Promise<void> {
+	await walletClient.requestPermissions({ eth_accounts: {} });
+}
 
 /**
  * Approve exactly `amount` and burn it in one atomic batch (EIP-5792 `wallet_sendCalls`): one
- * prompt and one transaction, after an unlock prompt if the wallet is locked. Resolves with the batch id once the wallet has accepted it; the burn
+ * prompt and one transaction. Resolves with the batch id once the wallet has accepted it; the burn
  * hash comes from `evmBatchBurnHash`.
  */
 export async function evmApproveAndBurn(
@@ -224,9 +246,6 @@ export async function evmApproveAndBurn(
 	chain: EvmChainDefinition,
 	params: EvmDepositForBurnParams,
 ): Promise<string> {
-	// A locked MetaMask turns `wallet_sendCalls` down rather than asking to be unlocked. Asking for
-	// the accounts first opens it to unlock; a wallet that is open answers at once, with no prompt.
-	await walletClient.requestAddresses();
 	const { id } = await walletClient.sendCalls({
 		account: requireAccount(walletClient),
 		chain: chain.viemChain,

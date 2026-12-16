@@ -35,6 +35,7 @@ vi.mock('../../src/engine/evm.js', async (original) => ({
 	isEvmContract: vi.fn(async () => false),
 	approveEvmUsdc: vi.fn(async () => BURN_HASH),
 	evmDepositForBurn: vi.fn(async () => BURN_HASH),
+	evmRequestUnlock: vi.fn(async () => {}),
 	evmCanBatch: vi.fn(async () => false),
 	evmApproveAndBurn: vi.fn(async () => BATCH_ID),
 	evmBatchBurnHash: vi.fn(async () => BATCHED_HASH),
@@ -834,6 +835,7 @@ describe('an EVM approval and burn sent as one batch (EIP-5792)', () => {
 
 	beforeEach(() => {
 		vi.mocked(evm.evmCanBatch).mockReset().mockResolvedValue(false);
+		vi.mocked(evm.evmRequestUnlock).mockReset().mockResolvedValue(undefined);
 		for (const fn of [
 			evm.approveEvmUsdc,
 			evm.evmDepositForBurn,
@@ -878,26 +880,69 @@ describe('an EVM approval and burn sent as one batch (EIP-5792)', () => {
 		expect(last?.sourceBatchId).toBeUndefined();
 	});
 
-	it('goes the two-transaction way when a locked wallet turns the batch down', async () => {
+	const lockedError = () =>
+		Object.assign(new Error('An internal error was received.'), {
+			code: -32603,
+			cause: Object.assign(
+				new Error(
+					'KeyringController - The operation cannot be completed while the controller is locked.',
+				),
+				{ code: -32603 },
+			),
+		});
+
+	it('opens a locked wallet to be unlocked and sends the batch again, as one transaction', async () => {
 		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
 		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
-		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(
-			Object.assign(new Error('An internal error was received.'), {
-				code: -32603,
-				cause: Object.assign(
-					new Error(
-						'KeyringController - The operation cannot be completed while the controller is locked.',
-					),
-					{ code: -32603 },
-				),
-			}),
-		);
+		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(lockedError());
 		const { updates, last } = await burnOnce();
+		expect(evm.evmRequestUnlock).toHaveBeenCalledTimes(1);
+		expect(evm.evmApproveAndBurn).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(evm.evmRequestUnlock).mock.invocationCallOrder[0]).toBeLessThan(
+			vi.mocked(evm.evmApproveAndBurn).mock.invocationCallOrder[1],
+		);
+		expect(evm.approveEvmUsdc).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).not.toHaveBeenCalled();
+		expect(updates.map((u) => u.status)).not.toContain('approving');
+		expect(last).toMatchObject({ sourceTxHash: BATCHED_HASH });
+	});
+
+	it('stops when the user closes the unlock screen, without sending anything', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(lockedError());
+		vi.mocked(evm.evmRequestUnlock).mockRejectedValueOnce(rpcError(4001));
+		const { error, last } = await burnOnce();
+		expect(error).toBeInstanceOf(Error);
+		expect(evm.evmApproveAndBurn).toHaveBeenCalledTimes(1);
+		expect(evm.approveEvmUsdc).not.toHaveBeenCalled();
+		expect(evm.evmDepositForBurn).not.toHaveBeenCalled();
+		expect(last).toMatchObject({ status: 'failed' });
+		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
+	it('goes the two-transaction way when the wallet is still locked after the unlock', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmApproveAndBurn)
+			.mockRejectedValueOnce(lockedError())
+			.mockRejectedValueOnce(lockedError());
+		const { updates, last } = await burnOnce();
+		expect(evm.evmRequestUnlock).toHaveBeenCalledTimes(1);
 		expect(evm.approveEvmUsdc).toHaveBeenCalledTimes(1);
 		expect(evm.evmDepositForBurn).toHaveBeenCalledTimes(1);
 		expect(updates.map((u) => u.status)).toContain('approving');
 		expect(last).toMatchObject({ sourceTxHash: BURN_HASH });
 		expect(last?.sourceBatchId).toBeUndefined();
+	});
+
+	it('does not ask to unlock when the batch is turned down for another reason', async () => {
+		vi.mocked(evm.getEvmUsdcAllowance).mockResolvedValueOnce(0n);
+		vi.mocked(evm.evmCanBatch).mockResolvedValueOnce(true);
+		vi.mocked(evm.evmApproveAndBurn).mockRejectedValueOnce(rpcError(5750));
+		await burnOnce();
+		expect(evm.evmRequestUnlock).not.toHaveBeenCalled();
+		expect(evm.approveEvmUsdc).toHaveBeenCalledTimes(1);
 	});
 
 	it('stops when the user refuses to sign, without asking again', async () => {
