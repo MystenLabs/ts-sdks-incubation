@@ -421,6 +421,28 @@ export const styles = [
 			animation: pulse 1.2s ease-in-out infinite;
 		}
 
+		.footer {
+			position: relative;
+		}
+
+		.import-slot {
+			margin-top: 14px;
+			/* Clears the card's padding when the panel is scrolled into view. */
+			scroll-margin-bottom: 36px;
+			transition: opacity 0.2s ease;
+		}
+
+		/* Closed, it leaves normal flow so the card can shrink over it while it fades. */
+		.import-slot.closed {
+			position: absolute;
+			width: 100%;
+			opacity: 0;
+			visibility: hidden;
+			transition:
+				opacity 0.2s ease,
+				visibility 0s linear 0.2s;
+		}
+
 		.import {
 			gap: 10px;
 		}
@@ -449,6 +471,9 @@ export const styles = [
 		.views {
 			position: relative;
 			overflow: hidden;
+			/* Where supported: focus can still scroll a hidden overflow while the height eases. */
+			overflow: clip;
+			transition: height 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 		}
 
 		.pane {
@@ -482,8 +507,11 @@ export const styles = [
 		}
 
 		@media (prefers-reduced-motion: reduce) {
+			.views,
 			.pane,
-			.pane.inactive {
+			.pane.inactive,
+			.import-slot,
+			.import-slot.closed {
 				transition: none;
 			}
 		}
