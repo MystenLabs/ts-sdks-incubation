@@ -245,6 +245,425 @@ export const styles = [
 			background-color: var(--cctp-kit-muted);
 		}
 
+		.segmented.mode {
+			display: flex;
+			margin-left: 0;
+		}
+
+		.segmented.mode button {
+			flex: 1;
+		}
+
+		.recovery-saved {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+		}
+
+		.recovery-input {
+			display: flex;
+			gap: 8px;
+			align-items: center;
+		}
+
+		.recovery-input .field {
+			flex: 1;
+			min-width: 0;
+		}
+
+		.recovery-actions {
+			display: flex;
+			gap: 12px;
+		}
+
+		/* The theme's positive color, darkened toward the text color so it reads as small text. */
+		.trusted {
+			display: inline-flex;
+			align-items: center;
+			gap: 4px;
+			color: color-mix(in oklab, var(--cctp-kit-positive) 50%, var(--cctp-kit-foreground));
+			font-size: 0.8125rem;
+			font-weight: var(--cctp-kit-font-weight-medium);
+		}
+
+		.trusted .small-check {
+			width: 14px;
+			height: 14px;
+			stroke: currentColor;
+		}
+
+		.warning {
+			color: var(--cctp-kit-warning);
+			font-size: 0.8125rem;
+			font-weight: var(--cctp-kit-font-weight-medium);
+		}
+
+		.tip {
+			display: inline-flex;
+			border-radius: 4px;
+		}
+
+		.tip[tabindex] {
+			cursor: help;
+		}
+
+		.tip[tabindex]:focus-visible {
+			outline: 2px solid var(--cctp-kit-ring);
+			outline-offset: 2px;
+		}
+
+		/* A popover in the top layer: placed by script, next to its trigger, inside the viewport. */
+		.tip-bubble {
+			position: fixed;
+			inset: auto;
+			margin: 0;
+			box-sizing: border-box;
+			max-width: min(264px, calc(100vw - 16px));
+			padding: 8px 10px;
+			border: 1px solid var(--cctp-kit-border);
+			border-radius: var(--cctp-kit-radius-sm);
+			background: var(--cctp-kit-popover);
+			color: var(--cctp-kit-popover-foreground);
+			font-family: var(--cctp-kit-font-sans);
+			font-size: 0.75rem;
+			font-weight: 400;
+			line-height: 1.45;
+			text-align: left;
+			text-transform: none;
+			box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+			pointer-events: none;
+		}
+
+		/* Hidden where the Popover API is missing, rather than shown inline for good. */
+		.tip-bubble {
+			display: none;
+		}
+
+		.tip-bubble:popover-open {
+			display: block;
+		}
+
+		.recover-link {
+			display: inline-flex;
+			align-items: center;
+			gap: 3px;
+		}
+
+		.recover-link .external {
+			width: 12px;
+			height: 12px;
+		}
+
+		.sui-balance {
+			display: inline-flex;
+			align-items: baseline;
+			gap: 6px;
+			font-size: 0.8125rem;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.balance-gain {
+			animation: balance-gain 0.4s ease-out;
+		}
+
+		@keyframes balance-gain {
+			from {
+				opacity: 0;
+				transform: translateY(3px);
+			}
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.balance-gain {
+				animation: none;
+			}
+		}
+
+		.recover-intro {
+			margin: 0;
+			font-size: 0.8125rem;
+		}
+
+		.recover-suggestions {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			align-items: center;
+			font-size: 0.8125rem;
+		}
+
+		.recover-assets {
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			padding: 14px;
+			border: 1px solid var(--cctp-kit-border);
+			border-radius: var(--cctp-kit-radius-lg);
+			font-size: 0.8125rem;
+		}
+
+		.recover-assets p {
+			margin: 0;
+		}
+
+		.recover-list {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+
+		.recover-list li {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			gap: 12px;
+		}
+
+		.recover-amount {
+			display: flex;
+			flex-direction: column;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.hint {
+			font-size: 0.75rem;
+		}
+
+		.deposit {
+			display: flex;
+			gap: 14px;
+			align-items: center;
+			padding: 14px;
+			border: 1px solid var(--cctp-kit-border);
+			border-radius: var(--cctp-kit-radius-lg);
+		}
+
+		.qr {
+			flex: none;
+			width: 128px;
+			height: 128px;
+			border-radius: var(--cctp-kit-radius-md);
+			overflow: hidden;
+		}
+
+		.qr svg {
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+
+		.deposit-body {
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			min-width: 0;
+		}
+
+		.deposit-address {
+			font-family: var(--cctp-kit-font-mono, ui-monospace, monospace);
+			font-size: 0.8125rem;
+			overflow-wrap: anywhere;
+			user-select: all;
+		}
+
+		.deposit-status {
+			margin: 0;
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			flex-wrap: wrap;
+		}
+
+		.deposit-progress {
+			display: flex;
+			align-items: flex-start;
+			justify-content: space-between;
+			gap: 12px;
+			padding: 12px 14px;
+			border: 1px solid var(--cctp-kit-border);
+			border-radius: var(--cctp-kit-radius-lg);
+			font-size: 0.8125rem;
+		}
+
+		.deposit-progress ol {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+
+		.deposit-progress li {
+			display: flex;
+			align-items: center;
+			gap: 10px;
+			color: var(--cctp-kit-muted-foreground);
+		}
+
+		.deposit-progress li.done,
+		.deposit-progress li.active {
+			color: var(--cctp-kit-foreground);
+		}
+
+		.step-mark {
+			flex: none;
+			width: 14px;
+			height: 14px;
+			border-radius: 50%;
+			border: 2px solid var(--cctp-kit-border);
+			box-sizing: border-box;
+			transition:
+				background-color 0.25s ease,
+				border-color 0.25s ease;
+		}
+
+		li.done .step-mark {
+			background: var(--cctp-kit-positive);
+			border-color: var(--cctp-kit-positive);
+		}
+
+		li.active .step-mark {
+			border-color: var(--cctp-kit-positive);
+			border-top-color: transparent;
+			animation: cctp-kit-spin 0.9s linear infinite;
+		}
+
+		.elapsed {
+			font-variant-numeric: tabular-nums;
+			white-space: nowrap;
+		}
+
+		.deposit-success {
+			display: flex;
+			gap: 12px;
+			align-items: center;
+			padding: 14px;
+			border-radius: var(--cctp-kit-radius-lg);
+			border: 1px solid color-mix(in oklab, var(--cctp-kit-positive) 55%, transparent);
+			background: color-mix(in oklab, var(--cctp-kit-positive) 14%, var(--cctp-kit-background));
+			animation: cctp-kit-rise 0.3s ease-out;
+		}
+
+		.deposit-success-body {
+			display: flex;
+			flex-direction: column;
+			gap: 2px;
+			min-width: 0;
+			font-size: 0.8125rem;
+		}
+
+		.deposit-success-body strong {
+			font-size: 0.9375rem;
+			font-weight: var(--cctp-kit-font-weight-semibold);
+		}
+
+		.check {
+			flex: none;
+			width: 36px;
+			height: 36px;
+		}
+
+		.check-ring {
+			fill: var(--cctp-kit-positive);
+		}
+
+		.check-tick {
+			stroke: var(--cctp-kit-background);
+			stroke-width: 2.4;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+			stroke-dasharray: 16;
+			stroke-dashoffset: 16;
+			animation: cctp-kit-draw 0.4s 0.15s ease-out forwards;
+		}
+
+		.deposit-last {
+			margin: 0;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			flex-wrap: wrap;
+			font-size: 0.8125rem;
+		}
+
+		.small-check {
+			flex: none;
+			width: 16px;
+			height: 16px;
+			stroke: var(--cctp-kit-positive);
+			stroke-width: 2.2;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+
+		@keyframes cctp-kit-spin {
+			to {
+				transform: rotate(360deg);
+			}
+		}
+
+		@keyframes cctp-kit-draw {
+			to {
+				stroke-dashoffset: 0;
+			}
+		}
+
+		@keyframes cctp-kit-rise {
+			from {
+				opacity: 0;
+				transform: translateY(4px);
+			}
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			li.active .step-mark,
+			.deposit-success {
+				animation: none;
+			}
+
+			.check-tick {
+				animation: none;
+				stroke-dashoffset: 0;
+			}
+		}
+
+		.pulse {
+			width: 8px;
+			height: 8px;
+			border-radius: 50%;
+			background: var(--cctp-kit-positive);
+			animation: cctp-kit-pulse 1.6s ease-in-out infinite;
+		}
+
+		@keyframes cctp-kit-pulse {
+			50% {
+				opacity: 0.3;
+			}
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.pulse {
+				animation: none;
+			}
+		}
+
+		@media (max-width: 420px) {
+			.deposit {
+				flex-direction: column;
+				align-items: stretch;
+			}
+
+			.qr {
+				align-self: center;
+				width: 168px;
+				height: 168px;
+			}
+		}
+
 		.text-button {
 			font-family: inherit;
 			font-size: 0.8125rem;
@@ -477,7 +896,7 @@ export const styles = [
 			transform: translateX(-40%);
 		}
 
-		.pane-history.inactive {
+		.pane-side.inactive {
 			transform: translateX(40%);
 		}
 
@@ -517,12 +936,12 @@ export const styles = [
 			width: 32px;
 		}
 
-		.pane-history .header {
+		.pane-side .header {
 			justify-content: flex-start;
 			gap: 8px;
 		}
 
-		.pane-history .title {
+		.pane-side .title {
 			flex: 1;
 			text-align: center;
 		}

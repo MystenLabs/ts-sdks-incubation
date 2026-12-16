@@ -1,0 +1,25 @@
+{
+	"name": "@mysten-incubation/cctp-kit-deposit-example",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "tsc --noEmit && vite build",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@mysten-incubation/cctp-kit": "workspace:*",
+		"@mysten/dapp-kit-core": "catalog:",
+		"@mysten/sui": "catalog:",
+		"@reown/appkit": "^1.8.24",
+		"@reown/appkit-adapter-solana": "^1.8.24",
+		"@reown/appkit-adapter-wagmi": "^1.8.24",
+		"@wagmi/core": "^3.6.0",
+		"viem": "^2.55.0"
+	},
+	"devDependencies": {
+		"typescript": "catalog:",
+		"vite": "catalog:"
+	}
+}

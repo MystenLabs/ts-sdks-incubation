@@ -14,6 +14,10 @@ auditConfig:
     - GHSA-vfj7-8cjw-p6xm
     # picomatch <=4.0.7 ReDoS (no patched release yet); reached via fumadocs → fast-glob/tinyglobby → picomatch in the docs site.
     - GHSA-fc5q-39xc-vjpf
+    # bigint-buffer <=1.1.5 buffer overflow in toBigIntLE (no patched release); reached via @reown/appkit-adapter-solana → @solana/spl-token in examples/cctp-kit-deposit.
+    - GHSA-3gc7-fjrx-p6mg
+    # zod <4.6.6 memory exhaustion on oversized collections (no patched 3.x; 4.x is a breaking major); reached via @reown/appkit (zod 3) in examples/cctp-kit-deposit.
+    - GHSA-mrhx-c7xc-m3w5
 
 autoInstallPeers: false
 

@@ -327,6 +327,26 @@ describe('signing a Solana transaction that needs a second signer', () => {
 		expect(event?.signature).toBeTruthy();
 	});
 
+	it("takes Phantom's { publicKey, signature } answer as the signature", async () => {
+		const signAndSendTransaction = vi.fn(async () => ({
+			publicKey: wallet.publicKey,
+			signature: '5phantom',
+		}));
+		const signature = await signAndSendSolanaTransaction(
+			{ signAndSendTransaction },
+			new Transaction(),
+			{} as Connection,
+		);
+		expect(signature).toBe('5phantom');
+		await expect(
+			signAndSendSolanaTransaction(
+				{ signAndSendTransaction: vi.fn(async () => ({}) as { signature: string }) },
+				new Transaction(),
+				{} as Connection,
+			),
+		).rejects.toThrow(/did not say which/);
+	});
+
 	it('sends a transaction only the wallet signs through the kit connection', async () => {
 		const sendTransaction = vi.fn(async () => 'signature');
 		const connection = {} as Connection;

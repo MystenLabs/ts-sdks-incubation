@@ -15,7 +15,14 @@ type SolanaTransaction = Transaction | VersionedTransaction;
  */
 export interface SolanaProviderLike {
 	publicKey?: { toBase58(): string };
-	signAndSendTransaction: (transaction: SolanaTransaction, options?: unknown) => Promise<string>;
+	/**
+	 * Resolves with the signature. Phantom's injected provider (`window.phantom.solana`)
+	 * resolves with `{ publicKey, signature }` instead, which the kit also takes.
+	 */
+	signAndSendTransaction: (
+		transaction: SolanaTransaction,
+		options?: unknown,
+	) => Promise<string | { signature: string }>;
 	/**
 	 * Signs with the wallet and returns the transaction, of the kind it was given, which the
 	 * wallet may have changed.
@@ -51,7 +58,7 @@ export async function signAndSendSolanaTransaction(
 		if (typeof provider.sendTransaction === 'function') {
 			return provider.sendTransaction(transaction, connection);
 		}
-		return provider.signAndSendTransaction(transaction);
+		return signatureOf(await provider.signAndSendTransaction(transaction));
 	}
 	if (typeof provider.signTransaction === 'function') {
 		const signed = await provider.signTransaction(transaction);
@@ -87,7 +94,19 @@ export async function signAndSendSolanaTransaction(
 	}
 	// A wallet that can only sign and send in one step has to be given our signatures first.
 	addSignatures(transaction, signers);
-	return provider.signAndSendTransaction(transaction);
+	return signatureOf(await provider.signAndSendTransaction(transaction));
+}
+
+/**
+ * The signature a wallet's sign-and-send answered with. Without this, a wallet that answers with
+ * an object would leave the caller polling a status for "[object Object]" until it times out.
+ */
+function signatureOf(result: string | { signature: string }): string {
+	const signature = typeof result === 'string' ? result : result?.signature;
+	if (typeof signature !== 'string' || !signature) {
+		throw new Error('The wallet sent the transaction but did not say which: check your wallet');
+	}
+	return signature;
 }
 
 /**
