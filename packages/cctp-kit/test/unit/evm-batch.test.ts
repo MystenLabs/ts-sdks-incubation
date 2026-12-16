@@ -19,7 +19,9 @@ import {
 	evmApproveAndBurn,
 	evmBatchBurnHash,
 	evmCanBatch,
+	evmRequestUnlock,
 	isBatchUnavailable,
+	isWalletLocked,
 } from '../../src/engine/evm.js';
 
 const base = getChainRegistry('mainnet').find((c) => c.key === 'base') as EvmChainDefinition;
@@ -123,12 +125,44 @@ describe('isBatchUnavailable', () => {
 	});
 });
 
+describe('isWalletLocked', () => {
+	const locked = Object.assign(
+		new Error(
+			'KeyringController - The operation cannot be completed while the controller is locked.',
+		),
+		{ code: -32603 },
+	);
+	it('is true for a refusal for being locked, wrapped or not', () => {
+		expect(isWalletLocked(locked)).toBe(true);
+		expect(isWalletLocked(Object.assign(new Error('outer'), { cause: locked }))).toBe(true);
+		expect(isWalletLocked({ details: locked.message })).toBe(true);
+	});
+	it('is false for a declined upgrade, a user refusal and other errors', () => {
+		expect(isWalletLocked(Object.assign(new Error('wallet'), { code: 5750 }))).toBe(false);
+		expect(isWalletLocked(Object.assign(new Error('wallet'), { code: 4001 }))).toBe(false);
+		expect(isWalletLocked(new Error('boom'))).toBe(false);
+		expect(isWalletLocked(undefined)).toBe(false);
+	});
+});
+
+describe('evmRequestUnlock', () => {
+	it('asks for the account permission, which opens a locked MetaMask', async () => {
+		const requestPermissions = vi.fn(async () => []);
+		await evmRequestUnlock(wallet({ requestPermissions }));
+		expect(requestPermissions).toHaveBeenCalledWith({ eth_accounts: {} });
+	});
+	it('fails when the user closes the unlock or connect screen', async () => {
+		const closed = Object.assign(new Error('closed'), { code: 4001 });
+		await expect(
+			evmRequestUnlock(wallet({ requestPermissions: async () => Promise.reject(closed) })),
+		).rejects.toBe(closed);
+	});
+});
+
 describe('evmApproveAndBurn', () => {
 	it('sends the exact approval and the burn, in that order, as one atomic batch', async () => {
-		const order: string[] = [];
-		const requestAddresses = vi.fn(async () => (order.push('requestAddresses'), [ACCOUNT]));
-		const sendCalls = vi.fn(async () => (order.push('sendCalls'), { id: '0xba7c4' }));
-		const id = await evmApproveAndBurn(wallet({ requestAddresses, sendCalls }), base, {
+		const sendCalls = vi.fn(async () => ({ id: '0xba7c4' }));
+		const id = await evmApproveAndBurn(wallet({ sendCalls }), base, {
 			amount: 1_000_000n,
 			destinationDomain: 8,
 			mintRecipient: `0x${'ab'.repeat(32)}`,
@@ -136,8 +170,6 @@ describe('evmApproveAndBurn', () => {
 			minFinalityThreshold: 1000,
 		});
 		expect(id).toBe('0xba7c4');
-		// Asking for the accounts first is what opens a locked MetaMask to unlock.
-		expect(order).toEqual(['requestAddresses', 'sendCalls']);
 		const [{ calls, forceAtomic }] = sendCalls.mock.calls[0] as unknown as [
 			{ calls: { to: string; data: `0x${string}` }[]; forceAtomic: boolean },
 		];
@@ -199,8 +231,8 @@ describe('through viem and a wallet that speaks EIP-5792', () => {
 					return '0x2105';
 				case 'wallet_getCapabilities':
 					return { '0x2105': { atomic: { status: atomic } } };
-				case 'eth_requestAccounts':
-					return [ACCOUNT];
+				case 'wallet_requestPermissions':
+					return [{ parentCapability: 'eth_accounts' }];
 				case 'wallet_sendCalls':
 					if (locked) {
 						throw Object.assign(
@@ -260,10 +292,6 @@ describe('through viem and a wallet that speaks EIP-5792', () => {
 			{ atomicRequired: boolean; chainId: string; calls: { to: string }[] },
 		];
 		expect(sent[0]).toMatchObject({ atomicRequired: true, chainId: '0x2105' });
-		const methods = requests.map((r) => r.method);
-		expect(methods.indexOf('eth_requestAccounts')).toBeLessThan(
-			methods.indexOf('wallet_sendCalls'),
-		);
 		expect(sent[0].calls.map((c) => c.to.toLowerCase())).toEqual([
 			base.usdcAddress.toLowerCase(),
 			base.tokenMessengerV2.toLowerCase(),
@@ -271,13 +299,21 @@ describe('through viem and a wallet that speaks EIP-5792', () => {
 		await expect(evmBatchBurnHash(client, base, id)).resolves.toBe(HASH);
 	});
 
-	it('reads a locked MetaMask turning the batch down as no batching, through viem', async () => {
+	it('reads a locked MetaMask turning the batch down as locked, through viem', async () => {
 		const error = await evmApproveAndBurn(rpcWallet(200, 'ready', true).client, base, params).then(
 			() => undefined,
 			(e: unknown) => e,
 		);
 		expect(error).toBeInstanceOf(Error);
-		expect(isBatchUnavailable(error)).toBe(true);
+		expect(isWalletLocked(error)).toBe(true);
+	});
+
+	it('asks for the account permission to open a locked wallet, through viem', async () => {
+		const { client, requests } = rpcWallet(200);
+		await evmRequestUnlock(client);
+		expect(requests.find((r) => r.method === 'wallet_requestPermissions')?.params).toEqual([
+			{ eth_accounts: {} },
+		]);
 	});
 
 	it('reads a failed batch as nothing burned, and an unsupported wallet as no batching', async () => {

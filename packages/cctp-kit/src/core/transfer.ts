@@ -16,10 +16,12 @@ import {
 	evmDepositForBurn,
 	evmIsNonceUsed,
 	evmReceiveMessage,
+	evmRequestUnlock,
 	getEvmNativeBalance,
 	getEvmUsdcAllowance,
 	getEvmUsdcBalance,
 	isBatchUnavailable,
+	isWalletLocked,
 	isEvmContract,
 	waitForEvmReceipt,
 } from '../engine/evm.js';
@@ -421,14 +423,23 @@ async function burn(
 				if (await evmCanBatch(walletClient, from)) {
 					ctx.signal?.throwIfAborted();
 					update({ status: 'burning' });
-					const id = await payingGas(from, owner, () =>
-						evmApproveAndBurn(walletClient, from, params),
-					).catch((error: unknown) => {
-						// It cannot batch after all, the user kept the account as it is, or the wallet is locked:
-						// two transactions, which a locked wallet asks to be unlocked for.
-						if (isBatchUnavailable(error)) return null;
-						throw error;
-					});
+					const sendBatch = () =>
+						payingGas(from, owner, () => evmApproveAndBurn(walletClient, from, params));
+					const id = await sendBatch()
+						.catch(async (error: unknown) => {
+							if (!isWalletLocked(error)) throw error;
+							// A locked MetaMask turns the batch down without opening. Open it to be unlocked,
+							// then send the batch again: still one transaction.
+							await evmRequestUnlock(walletClient);
+							ctx.signal?.throwIfAborted();
+							return sendBatch();
+						})
+						.catch((error: unknown) => {
+							// It cannot batch after all, the user kept the account as it is, or it is still
+							// locked: two transactions, which a locked wallet opens to be unlocked for.
+							if (isBatchUnavailable(error)) return null;
+							throw error;
+						});
 					if (id !== null) {
 						update({ sourceBatchId: id });
 						if (await batched(id)) return;
