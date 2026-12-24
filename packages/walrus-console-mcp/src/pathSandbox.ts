@@ -277,7 +277,10 @@ export function fileIdentity(stat: BigIntStats): string | undefined {
 
 async function pathIdentity(path: string): Promise<string | undefined> {
   try {
-    return fileIdentity(await lstat(toNamespacedPath(path), { bigint: true }));
+    // A namespaced drive root (`\\?\C:\`) fails lstat with EISDIR on Windows, so a root is
+    // read as itself.
+    const fsPath = dirname(path) === path ? path : toNamespacedPath(path);
+    return fileIdentity(await lstat(fsPath, { bigint: true }));
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
     throw error;
@@ -947,7 +950,10 @@ export async function selectAllowedDirs(
   let homeAncestors: Set<string> | undefined;
   try {
     const canonicalHome = await realpath(homeDir);
-    const homeInfo = await lstat(toNamespacedPath(canonicalHome), { bigint: true });
+    // A Home that is itself a drive root is read as itself, as in pathIdentity.
+    const homeFsPath =
+      dirname(canonicalHome) === canonicalHome ? canonicalHome : toNamespacedPath(canonicalHome);
+    const homeInfo = await lstat(homeFsPath, { bigint: true });
     if (!homeInfo.isDirectory()) throw new Error("Home is not a directory.");
     homeId = fileIdentity(homeInfo);
     if (!broadSavedRootsAllowed && fileDirs.length > 0) {
@@ -981,7 +987,7 @@ export async function selectAllowedDirs(
     for (const dir of dirs) {
       try {
         const path = await realpath(dir);
-        const fsPath = toNamespacedPath(path);
+        const fsPath = dirname(path) === path ? path : toNamespacedPath(path);
         const info = await lstat(fsPath, { bigint: true });
         if (!info.isDirectory()) {
           rejectedFolders = true;
