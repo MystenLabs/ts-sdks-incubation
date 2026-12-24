@@ -363,6 +363,16 @@ const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320, 640];
  * empty or partial credential file where an intact one used to be.
  */
 function renameSyncWithRetry(from: string, to: string, beforeRetry?: () => void): void {
+  const restoreReadOnly = clearReadOnlyForReplace(to);
+  try {
+    renameSyncRetrying(from, to, beforeRetry);
+  } catch (err) {
+    restoreReadOnly?.();
+    throw err;
+  }
+}
+
+function renameSyncRetrying(from: string, to: string, beforeRetry?: () => void): void {
   for (let attempt = 0; ; attempt++) {
     try {
       fs.renameSync(forFs(from), forFs(to));
@@ -379,6 +389,63 @@ function renameSyncWithRetry(from: string, to: string, beforeRetry?: () => void)
       beforeRetry?.();
     }
   }
+}
+
+/**
+ * Windows refuses to rename over a file that has the read-only attribute
+ * (EPERM, and retrying does not help), where POSIX only needs write access to
+ * the directory. Node maps that attribute to the mode's write bits, so a
+ * destination with no owner write bit gets it back before the rename. The
+ * replacement carries its own mode, so a read-only file stays read-only when
+ * the caller asked for that (`preserveExistingMode`).
+ *
+ * Returns a function that puts the attribute back if the rename still fails,
+ * or `undefined` when nothing was changed. `lstat`, not `stat`: the rename
+ * replaces a symlink at the destination, so the target's attribute does not
+ * matter and must not be changed. A hard-linked file is left alone because the
+ * attribute belongs to the file, not to one name: clearing it would leave the
+ * other names writable. That rename still fails with EPERM.
+ */
+function clearReadOnlyForReplace(filePath: string): (() => void) | undefined {
+  if (process.platform !== "win32") return undefined;
+  let mode: number;
+  try {
+    const st = fs.lstatSync(forFs(filePath));
+    if (!st.isFile() || st.nlink > 1 || (st.mode & 0o200) !== 0) return undefined;
+    mode = st.mode & 0o777;
+  } catch {
+    return undefined;
+  }
+  fs.chmodSync(forFs(filePath), mode | 0o200);
+  return () => {
+    try {
+      fs.chmodSync(forFs(filePath), mode);
+    } catch {
+      // The rename's own error is the one to report.
+    }
+  };
+}
+
+async function clearReadOnlyForReplaceAsync(
+  filePath: string,
+): Promise<(() => Promise<void>) | undefined> {
+  if (process.platform !== "win32") return undefined;
+  let mode: number;
+  try {
+    const st = await fsp.lstat(forFs(filePath));
+    if (!st.isFile() || st.nlink > 1 || (st.mode & 0o200) !== 0) return undefined;
+    mode = st.mode & 0o777;
+  } catch {
+    return undefined;
+  }
+  await fsp.chmod(forFs(filePath), mode | 0o200);
+  return async () => {
+    try {
+      await fsp.chmod(forFs(filePath), mode);
+    } catch {
+      // The rename's own error is the one to report.
+    }
+  };
 }
 
 /**
@@ -474,9 +541,14 @@ export async function writeFileAtomicAsync(
     return;
   }
 
+  let restoreReadOnly: (() => Promise<void>) | undefined;
   try {
+    // Inside the `try`: if this fails, the temp (decrypted plaintext, for a
+    // download) must still be removed.
+    restoreReadOnly = await clearReadOnlyForReplaceAsync(filePath);
     await fsp.rename(forFs(tmpPath), forFs(filePath));
   } catch (err) {
+    await restoreReadOnly?.();
     await fsp.rm(forFs(tmpPath), { force: true });
     throw err;
   }

@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFileAtomic, writeFileAtomicAsync } from "../src/atomicWrite.js";
+import { expectPosixMode } from "./helpers/posixMode";
 
 // `vi.spyOn(fs, "linkSync")` fails under ESM ("module namespace is not
 // configurable"), so the F5/R5 tests below instead mock the whole `node:fs`
@@ -27,7 +28,12 @@ vi.mock("node:fs", async (importOriginal) => {
 // publish is `fsp.link`, and no filesystem a test can create here refuses one.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, link: vi.fn(actual.link) };
+  return {
+    ...actual,
+    link: vi.fn(actual.link),
+    chmod: vi.fn(actual.chmod),
+    rename: vi.fn(actual.rename),
+  };
 });
 
 let dir: string;
@@ -56,6 +62,107 @@ const onPlatform = (platform: NodeJS.Platform, fn: () => void) => {
     if (original) Object.defineProperty(process, "platform", original);
   }
 };
+
+/** `onPlatform` for an async `fn`: holds the override until it settles. */
+const onPlatformAsync = async (platform: NodeJS.Platform, fn: () => Promise<void>) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  try {
+    await fn();
+  } finally {
+    if (original) Object.defineProperty(process, "platform", original);
+  }
+};
+
+describe("replacing a read-only file on Windows", () => {
+  // The same cases for both writers, behind one async signature.
+  const writers = [
+    [
+      "writeFileAtomic",
+      async (target: string) =>
+        writeFileAtomic(target, "new", { mode: 0o600, preserveExistingMode: true }),
+      () =>
+        vi.mocked(fs.renameSync).mockImplementationOnce(() => {
+          throw errno("EXDEV");
+        }),
+    ],
+    [
+      "writeFileAtomicAsync",
+      (target: string) =>
+        writeFileAtomicAsync(target, "new", { mode: 0o600, preserveExistingMode: true }),
+      () => vi.mocked(fsp.rename).mockRejectedValueOnce(errno("EXDEV")),
+    ],
+  ] as const;
+
+  const readOnlyFile = (name: string) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, "old");
+    fs.chmodSync(file, 0o444);
+    return file;
+  };
+
+  it.each(writers)(
+    "%s puts the attribute back when the rename still fails",
+    async (_name, write, failRename) => {
+      const target = readOnlyFile("restore.json");
+      failRename();
+
+      await onPlatformAsync("win32", async () => {
+        await expect(write(target)).rejects.toThrow(/EXDEV/);
+      });
+
+      expect(fs.readFileSync(target, "utf-8")).toBe("old");
+      expect(modeOf(target)).toBe(0o444);
+      expect(fs.readdirSync(dir)).toEqual(["restore.json"]);
+    },
+  );
+
+  // `chmod` follows a symlink on POSIX but not on Windows, so a `stat` in place
+  // of the `lstat` fails this on the Linux job only.
+  it.each(writers)("%s leaves a symlink's read-only target alone", async (_name, write) => {
+    const real = readOnlyFile("real.json");
+    const link = path.join(dir, "link.json");
+    fs.symlinkSync(real, link);
+
+    await onPlatformAsync("win32", () => write(link));
+
+    expect(fs.readFileSync(link, "utf-8")).toBe("new");
+    expect(fs.readFileSync(real, "utf-8")).toBe("old");
+    expect(modeOf(real)).toBe(0o444);
+  });
+
+  it.each(writers)("%s leaves a hard-linked file's other name read-only", async (_name, write) => {
+    const other = readOnlyFile("other.json");
+    const target = path.join(dir, "target.json");
+    fs.linkSync(other, target);
+
+    // Real Windows refuses the rename (EPERM); elsewhere it goes through. The
+    // other name must stay read-only either way.
+    await onPlatformAsync("win32", async () => {
+      await write(target).catch((err: unknown) => {
+        expect((err as NodeJS.ErrnoException).code).toBe("EPERM");
+      });
+    });
+
+    expect(fs.readFileSync(other, "utf-8")).toBe("old");
+    expect(modeOf(other)).toBe(0o444);
+    expect(fs.readdirSync(dir).sort()).toEqual(["other.json", "target.json"]);
+  });
+
+  it("removes the async writer's temp when the attribute cannot be cleared", async () => {
+    const target = readOnlyFile("denied.json");
+    vi.mocked(fsp.chmod).mockRejectedValueOnce(errno("EPERM"));
+
+    await onPlatformAsync("win32", async () => {
+      await expect(
+        writeFileAtomicAsync(target, "secret", { mode: 0o600, preserveExistingMode: true }),
+      ).rejects.toThrow(/EPERM/);
+    });
+
+    expect(fs.readFileSync(target, "utf-8")).toBe("old");
+    expect(fs.readdirSync(dir)).toEqual(["denied.json"]);
+  });
+});
 
 describe("writeFileAtomic on a Windows rename failure", () => {
   let actual: typeof import("node:fs");
@@ -187,7 +294,7 @@ describe("writeFileAtomic", () => {
     writeFileAtomic(target, "hello", { mode: 0o600 });
 
     expect(fs.readFileSync(target, "utf-8")).toBe("hello");
-    expect(modeOf(target)).toBe(0o600);
+    expectPosixMode(modeOf(target), 0o600);
   });
 
   it("replaces an existing file's contents", () => {
@@ -209,7 +316,7 @@ describe("writeFileAtomic", () => {
 
     writeFileAtomic(target, "new", { mode: 0o600, preserveExistingMode: true });
 
-    expect(modeOf(target)).toBe(0o644);
+    expectPosixMode(modeOf(target), 0o644);
   });
 
   it("tightens an existing loose mode by default", () => {
@@ -221,7 +328,7 @@ describe("writeFileAtomic", () => {
 
     writeFileAtomic(target, "new", { mode: 0o600 });
 
-    expect(modeOf(target)).toBe(0o600);
+    expectPosixMode(modeOf(target), 0o600);
   });
 
   it("writes binary content byte-for-byte", () => {
@@ -258,7 +365,7 @@ describe("writeFileAtomic", () => {
     writeFileAtomic(target, "x", { mode: 0o600, mkdirMode: 0o700 });
 
     expect(fs.readFileSync(target, "utf-8")).toBe("x");
-    expect(modeOf(path.dirname(target))).toBe(0o700);
+    expectPosixMode(modeOf(path.dirname(target)), 0o700);
   });
 
   it("writes the temp file in the destination directory, not the system tmpdir", () => {
@@ -442,7 +549,7 @@ describe("writeFileAtomic", () => {
       writeFileAtomic(target, "secret", { mode: 0o600, exclusive: true });
 
       expect(fs.readFileSync(target, "utf-8")).toBe("secret");
-      expect(modeOf(target)).toBe(0o600);
+      expectPosixMode(modeOf(target), 0o600);
       expect(fs.readdirSync(dir)).toEqual(["exclusive.json"]);
     });
 
@@ -618,7 +725,7 @@ describe("writeFileAtomicAsync", () => {
     await writeFileAtomicAsync(target, bytes, { mode: 0o600 });
 
     expect(new Uint8Array(fs.readFileSync(target))).toEqual(bytes);
-    expect(modeOf(target)).toBe(0o600);
+    expectPosixMode(modeOf(target), 0o600);
   });
 
   it("does not publish the file when the signal is already aborted, and leaves no temp", async () => {
@@ -674,7 +781,7 @@ describe("writeFileAtomicAsync", () => {
     ).rejects.toMatchObject({ code: "EEXIST" });
 
     expect(fs.readFileSync(target, "utf-8")).toBe("original");
-    expect(fs.statSync(target).mode & 0o777).toBe(0o644);
+    expectPosixMode(fs.statSync(target).mode & 0o777, 0o644);
     // No temp sibling left behind by the refusal.
     expect(fs.readdirSync(dir)).toEqual(["exclusive-existing.bin"]);
   });
@@ -685,7 +792,7 @@ describe("writeFileAtomicAsync", () => {
     await writeFileAtomicAsync(target, "fresh", { mode: 0o600, exclusive: true });
 
     expect(fs.readFileSync(target, "utf-8")).toBe("fresh");
-    expect(fs.statSync(target).mode & 0o777).toBe(0o600);
+    expectPosixMode(fs.statSync(target).mode & 0o777, 0o600);
     expect(fs.readdirSync(dir)).toEqual(["exclusive-new.bin"]);
   });
 
@@ -775,12 +882,25 @@ describe("writeFileAtomicAsync", () => {
 
   // `preserveExistingMode` is what keeps a deliberate overwrite from resetting a
   // read-only file to the writer's own mode.
+  // On Windows this is also the read-only attribute, which refuses a rename
+  // over the file unless it is cleared first; the replacement keeps it.
   it("keeps the existing file's mode when replacing it with preserveExistingMode", async () => {
     const target = path.join(dir, "preserve-mode.bin");
     fs.writeFileSync(target, "old");
     fs.chmodSync(target, 0o444);
 
     await writeFileAtomicAsync(target, "new", { mode: 0o600, preserveExistingMode: true });
+
+    expect(fs.readFileSync(target, "utf-8")).toBe("new");
+    expect(fs.statSync(target).mode & 0o777).toBe(0o444);
+  });
+
+  it("replaces a read-only file with the sync writer and keeps it read-only", () => {
+    const target = path.join(dir, "preserve-mode-sync.bin");
+    fs.writeFileSync(target, "old");
+    fs.chmodSync(target, 0o444);
+
+    writeFileAtomic(target, "new", { mode: 0o600, preserveExistingMode: true });
 
     expect(fs.readFileSync(target, "utf-8")).toBe("new");
     expect(fs.statSync(target).mode & 0o777).toBe(0o444);

@@ -45,7 +45,7 @@ let originalEnv: NodeJS.ProcessEnv;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-mcp-keyadmin-test-"));
   originalEnv = { ...process.env };
-  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
 });
 
 afterEach(() => {

@@ -20,6 +20,7 @@ import {
   selectClients,
   upsertMcpServer,
 } from "../src/clients.js";
+import { expectPosixMode } from "./helpers/posixMode";
 
 /**
  * What the installer now records: the absolute path of the launcher it installed
@@ -588,7 +589,7 @@ describe("jsonFileClient — preserving an existing config", () => {
 
     clientFor(configPath).register(pkgSpec);
 
-    expect(fs.statSync(configPath).mode & 0o777).toBe(0o644);
+    expectPosixMode(fs.statSync(configPath).mode & 0o777, 0o644);
   });
 
   it("leaves no temp file beside the config", () => {

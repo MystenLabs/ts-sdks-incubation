@@ -196,12 +196,16 @@ describe("stripBundleFromConfig", () => {
     },
   );
 
-  it.each([
+  it.each<[string, string[]]>([
     ["a safe prefix followed by an unsafe one", [SAFE_NPX_PREFIX_ARG, "--prefix=."]],
     ["an unsafe prefix followed by a safe one", ["--prefix=.", SAFE_NPX_PREFIX_ARG]],
     ["the -C shorthand", ["-C", "."]],
     ["an abbreviation npm expands", ["--prefi=."]],
-    ["another OS's absolute path", [`--prefix=${FOREIGN_ABSOLUTE}`]],
+    // Only on POSIX: a Windows path is not absolute there, but a POSIX path is
+    // rooted on Windows too, so there is no foreign absolute path to try.
+    ...(process.platform === "win32"
+      ? []
+      : [["another OS's absolute path", [`--prefix=${FOREIGN_ABSOLUTE}`]] as [string, string[]]]),
     ["a variable other than ${userHome}", ["--prefix=${workspaceFolder}"]],
     ["npm's negated form", ["--no-prefix"]],
     ["a negation after a safe prefix", [SAFE_NPX_PREFIX_ARG, "--no-prefix"]],

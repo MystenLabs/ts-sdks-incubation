@@ -515,7 +515,7 @@ let originalEnv: NodeJS.ProcessEnv;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-mcp-create-test-"));
   originalEnv = { ...process.env };
-  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
 });
 
 afterEach(() => {
@@ -1086,6 +1086,7 @@ describe("createBucket — the anchor is DERIVED, never taken from the server", 
     const blocker = path.join(tmpDir, "not-a-dir");
     fs.writeFileSync(blocker, "");
     process.env["XDG_CONFIG_HOME"] = blocker;
+    process.env["APPDATA"] = blocker;
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = makeHarness();
 
@@ -1107,6 +1108,7 @@ describe("createBucket — the anchor is DERIVED, never taken from the server", 
     const blocker = path.join(tmpDir, "not-a-dir");
     fs.writeFileSync(blocker, "");
     process.env["XDG_CONFIG_HOME"] = blocker;
+    process.env["APPDATA"] = blocker;
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = makeHarness();
 

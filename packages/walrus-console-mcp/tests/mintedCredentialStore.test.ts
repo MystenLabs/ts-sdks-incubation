@@ -10,6 +10,7 @@ import {
   mintedCredentialFilePath,
   persistMintedCredential,
 } from "../src/console/mintedCredentialStore.js";
+import { expectPosixMode } from "./helpers/posixMode";
 
 /**
  * Spies on `writeFileAtomic` (`{ spy: true }` keeps every other call's real
@@ -46,7 +47,7 @@ let originalEnv: NodeJS.ProcessEnv;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-mcp-minted-test-"));
   originalEnv = { ...process.env };
-  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
 });
 
 afterEach(() => {
@@ -82,7 +83,7 @@ describe("persistMintedCredential", () => {
     expect(redacted.privateBuckets).toEqual([{ bucketId: "b1", groupId: "g1" }]);
 
     const mode = fs.statSync(expectedPath).mode & 0o777;
-    expect(mode).toBe(0o600);
+    expectPosixMode(mode, 0o600);
 
     const written = JSON.parse(fs.readFileSync(expectedPath, "utf-8"));
     expect(written.apiKey).toBe("hbr_minted_once");

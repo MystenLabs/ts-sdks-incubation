@@ -15,6 +15,7 @@ import {
   saveConfigFile,
 } from "../src/configFile.js";
 import { toRealPath } from "../src/pathSandbox.js";
+import { quoteForDisplay } from "../src/redaction.js";
 
 /** A real, decodable signer — validateSilent now actually decodes the value. */
 const VALID_SIGNER = Ed25519Keypair.generate().getSecretKey();
@@ -40,7 +41,7 @@ let originalEnv: NodeJS.ProcessEnv;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-configure-test-"));
   originalEnv = { ...process.env };
-  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
   // Every probe succeeds unless a test overrides it.
   vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
 });
@@ -496,11 +497,11 @@ describe("runConfigure — File access folders branch", () => {
     expect(code).toBe(1);
     expect(loadConfigFile()).toEqual({});
     const out = capture.text();
-    expect(out).toContain(missing);
+    expect(out).toContain(quoteForDisplay(missing));
     // Refused before the menu, and refused once — stepAllowedDirs' own guard
     // is still there but is no longer reachable with a bad seed.
     expect(selectCalls).toBe(0);
-    expect(out.split(missing).length - 1).toBe(1);
+    expect(out.split(quoteForDisplay(missing)).length - 1).toBe(1);
   });
 
   it("returns 0 without writing when the chooser is cancelled", async () => {
@@ -634,7 +635,7 @@ describe("runConfigure — credential branch with a folder seed", () => {
     expect(selectCalls).toBe(0);
     expect(loadConfigFile()).toEqual({});
     const out = chunks.join("");
-    expect(out).toContain(missing);
+    expect(out).toContain(quoteForDisplay(missing));
     // No un-runnable remedy: the notice can only name folders that validated.
     expect(out).not.toContain("Apply it with");
   });

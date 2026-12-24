@@ -31,7 +31,7 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-mcp-test-"));
   originalEnv = { ...process.env };
   // Point XDG_CONFIG_HOME at our temp dir so getConfigDir resolves there
-  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
 });
 
 afterEach(() => {
@@ -51,12 +51,16 @@ describe("getConfigDir", () => {
     expect(dir).toBe(path.join(tmpDir, "walrus-console-mcp"));
   });
 
-  it("falls back to ~/.config when XDG_CONFIG_HOME is unset", () => {
-    const { XDG_CONFIG_HOME: _xdgConfigHome, ...envWithoutXdg } = process.env;
-    process.env = envWithoutXdg;
-    const dir = getConfigDir();
-    expect(dir).toBe(path.join(os.homedir(), ".config", "walrus-console-mcp"));
-  });
+  // POSIX-only: on Windows getConfigDir() reads APPDATA and never ~/.config.
+  it.skipIf(process.platform === "win32")(
+    "falls back to ~/.config when XDG_CONFIG_HOME is unset",
+    () => {
+      const { XDG_CONFIG_HOME: _xdgConfigHome, ...envWithoutXdg } = process.env;
+      process.env = envWithoutXdg;
+      const dir = getConfigDir();
+      expect(dir).toBe(path.join(os.homedir(), ".config", "walrus-console-mcp"));
+    },
+  );
 });
 
 describe("loadConfigFile", () => {

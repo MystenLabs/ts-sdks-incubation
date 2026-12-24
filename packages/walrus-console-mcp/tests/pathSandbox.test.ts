@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as configFile from "../src/configFile.js";
@@ -97,13 +97,15 @@ describe("isWithinRoots", () => {
 
 describe("rootsToDirs", () => {
   it("converts file:// URIs to absolute paths", () => {
-    const dir = join("/srv", "data");
+    // resolve, not join: on Windows a rooted path without a drive gets the
+    // current drive, and so does the file URL made from it.
+    const dir = resolve("/srv", "data");
     const dirs = rootsToDirs([{ uri: pathToFileURL(dir).href }]);
     expect(dirs).toEqual([dir]);
   });
 
   it("skips non-file URI schemes", () => {
-    const dir = join("/srv", "data");
+    const dir = resolve("/srv", "data");
     const dirs = rootsToDirs([{ uri: "https://example.com/x" }, { uri: pathToFileURL(dir).href }]);
     expect(dirs).toEqual([dir]);
   });
@@ -209,8 +211,8 @@ describe("allowedDirsFromEnv", () => {
   });
 
   it("splits on the platform delimiter and drops blank entries", () => {
-    const a = join("/srv", "a");
-    const b = join("/srv", "b");
+    const a = resolve("/srv", "a");
+    const b = resolve("/srv", "b");
     const value = [a, "", b].join(delimiter);
     expect(allowedDirsFromEnv({ [ALLOWED_DIRS_ENV]: value })).toEqual([a, b]);
   });
@@ -873,18 +875,22 @@ describe("readFileWithinRoot — reading the file that was validated", () => {
     });
   });
 
-  it("refuses to read through a symlink swapped in after validation", () => {
-    const secret = join(dir, "secret.txt");
-    writeFileSync(secret, "PRIVATE KEY");
-    const target = join(dir, "data.bin");
-    writeFileSync(target, "payload");
+  // POSIX only: this checks O_NOFOLLOW, an open flag Windows does not have.
+  it.skipIf(process.platform === "win32")(
+    "refuses to read through a symlink swapped in after validation",
+    () => {
+      const secret = join(dir, "secret.txt");
+      writeFileSync(secret, "PRIVATE KEY");
+      const target = join(dir, "data.bin");
+      writeFileSync(target, "payload");
 
-    // The post-validation swap.
-    unlinkSync(target);
-    symlinkSync(secret, target);
+      // The post-validation swap.
+      unlinkSync(target);
+      symlinkSync(secret, target);
 
-    expect(() => readFileWithinRoot(target, { maxBytes: 1024, label: "Source" })).toThrow();
-  });
+      expect(() => readFileWithinRoot(target, { maxBytes: 1024, label: "Source" })).toThrow();
+    },
+  );
 
   it("rejects a file larger than the cap without buffering it", () => {
     // The size has to come from the OPEN descriptor, not a separate stat() —

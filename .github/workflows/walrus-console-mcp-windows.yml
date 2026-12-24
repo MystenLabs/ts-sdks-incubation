@@ -1,0 +1,82 @@
+name: walrus-console-mcp Windows
+
+# The package's whole test suite on a real Windows runner. Turborepo CI runs
+# it on Linux, where the Windows-only tests (network shares, `\\?\` long
+# paths, .cmd agent CLIs) skip themselves. POSIX-only tests skip here, each
+# with its reason written in the test.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # A job rather than an `on.pull_request.paths` filter: a workflow that a path
+  # filter skips never reports, so it could not be made a required check.
+  changes:
+    name: Detect walrus-console-mcp changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mcp: ${{ steps.filter.outputs.mcp }}
+    steps:
+      # A PR checks out its merge commit, so HEAD^1 is the base branch.
+      - name: Checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # pin@v4.1.1
+        with:
+          fetch-depth: 2
+      - id: filter
+        name: Classify changed files
+        run: |
+          mcp=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] &&
+            git diff --quiet HEAD^1 HEAD -- \
+              packages/walrus-console-mcp \
+              .github/workflows/walrus-console-mcp-windows.yml \
+              package.json pnpm-lock.yaml pnpm-workspace.yaml; then
+            mcp=false
+          fi
+          echo "mcp=$mcp" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Windows tests
+    needs: changes
+    # Skips only on an explicit "no changes", so a failed `changes` job cannot
+    # turn into a skipped, and therefore passing, check.
+    if: ${{ !cancelled() && needs.changes.outputs.mcp != 'false' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/walrus-console-mcp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # pin@v4.1.1
+      - uses: pnpm/action-setup@a3252b78c470c02df07e9d59298aecedc3ccdd6d # pin@v3.0.0
+      - name: Install Nodejs
+        uses: actions/setup-node@60edb5dd545a775178f52524783378180af0d1f8 # pin@v4.0.2
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter .
+      # usage.test.ts spawns the built entry, and skips that test without dist/.
+      - name: Build
+        run: pnpm build
+      # vitest only: the shrinkwrap half of `pnpm test` compares lockfiles the
+      # same way on every OS and already runs in Turborepo CI.
+      # The runner's own TEMP is an 8.3 short path (C:\Users\RUNNER~1\...). The
+      # code reports real, long paths, while many tests compare against
+      # os.tmpdir() as given.
+      - name: Test
+        run: pnpm exec vitest run
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

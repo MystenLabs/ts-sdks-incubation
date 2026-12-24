@@ -9,6 +9,8 @@ import {
   loadConfigFile,
   mergeConfigFile,
 } from "../src/configFile.js";
+import { expectPosixMode } from "./helpers/posixMode";
+import { pathToFileURL } from "node:url";
 
 /**
  * mergeConfigFile is a read-merge-write across processes: `install` and `config`
@@ -21,21 +23,28 @@ import {
 
 let tmpDir: string;
 let originalXdg: string | undefined;
+let originalAppData: string | undefined;
 
+// getConfigDir() reads APPDATA on Windows and XDG_CONFIG_HOME elsewhere.
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-lock-test-"));
   originalXdg = process.env["XDG_CONFIG_HOME"];
+  originalAppData = process.env["APPDATA"];
   process.env["XDG_CONFIG_HOME"] = tmpDir;
+  process.env["APPDATA"] = tmpDir;
 });
 
 afterEach(() => {
   if (originalXdg === undefined) delete process.env["XDG_CONFIG_HOME"];
   else process.env["XDG_CONFIG_HOME"] = originalXdg;
+  if (originalAppData === undefined) delete process.env["APPDATA"];
+  else process.env["APPDATA"] = originalAppData;
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
 /** Absolute path to src/configFile.ts, so a child can import it directly. */
-const MODULE = path.resolve(__dirname, "../src/configFile.ts");
+// A file URL, not a path: an ESM import of a Windows path (C:\...) is refused.
+const MODULE = pathToFileURL(path.resolve(__dirname, "../src/configFile.ts")).href;
 
 describe("mergeConfigFile — concurrent writers", () => {
   it("keeps every writer's field when four processes merge at once", async () => {
@@ -51,8 +60,8 @@ describe("mergeConfigFile — concurrent writers", () => {
           `while (Date.now() < ${startAt}) {}\n` +
           `mergeConfigFile({ ${field}: ${JSON.stringify(`value-of-${field}`)} });\n`,
       );
-      return spawn("npx", ["tsx", file], {
-        env: { ...process.env, XDG_CONFIG_HOME: tmpDir },
+      return spawn(process.execPath, ["--import", "tsx", file], {
+        env: { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir },
         stdio: "ignore",
       });
     });
@@ -133,8 +142,8 @@ describe("mergeConfigFile — concurrent writers", () => {
         `import { mergeConfigFile } from ${JSON.stringify(MODULE)};\n` +
           `mergeConfigFile({ apiKey: "hbr_stalled" });\n`,
       );
-      const child = spawn("npx", ["tsx", script], {
-        env: { ...process.env, XDG_CONFIG_HOME: tmpDir },
+      const child = spawn(process.execPath, ["--import", "tsx", script], {
+        env: { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir },
         stdio: "ignore",
       });
       const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
@@ -171,7 +180,7 @@ describe("mergeConfigFile — concurrent writers", () => {
     const merged = mergeConfigFile({ adminKey: "hbradm_second" });
     expect(merged.apiKey).toBe("hbr_first");
     expect(merged.adminKey).toBe("hbradm_second");
-    expect(fs.statSync(getConfigFilePath()).mode & 0o777).toBe(0o600);
+    expectPosixMode(fs.statSync(getConfigFilePath()).mode & 0o777, 0o600);
   });
 
   it("a plain-field writer and an admin-field writer racing under the same lock lose neither file", async () => {
@@ -194,8 +203,8 @@ describe("mergeConfigFile — concurrent writers", () => {
     );
 
     const procs = [plainScript, adminScript].map((file) =>
-      spawn("npx", ["tsx", file], {
-        env: { ...process.env, XDG_CONFIG_HOME: tmpDir },
+      spawn(process.execPath, ["--import", "tsx", file], {
+        env: { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir },
         stdio: "ignore",
       }),
     );
@@ -207,8 +216,8 @@ describe("mergeConfigFile — concurrent writers", () => {
     const saved = loadConfigFile();
     expect(saved.apiKey).toBe("hbr_race_plain");
     expect(saved.adminKey).toBe("hbradm_race_admin");
-    expect(fs.statSync(getConfigFilePath()).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(getAdminConfigFilePath()).mode & 0o777).toBe(0o600);
+    expectPosixMode(fs.statSync(getConfigFilePath()).mode & 0o777, 0o600);
+    expectPosixMode(fs.statSync(getAdminConfigFilePath()).mode & 0o777, 0o600);
     // config.json must never have picked up the admin field, even transiently
     // under the race — assert against the file on disk, not the merged view.
     const onDiskConfig = JSON.parse(fs.readFileSync(getConfigFilePath(), "utf-8"));

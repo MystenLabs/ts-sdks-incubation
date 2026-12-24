@@ -12,6 +12,7 @@ import { SealCryptoService } from "../src/console/SealCryptoService";
 import { BucketId, FileId } from "../src/console/types";
 import { boundFile, FIXTURE_OWNER, verifiedBucket } from "./verifiedBucket";
 import { tryPromiseSettling } from "../src/effectPromise";
+import { expectPosixMode } from "./helpers/posixMode";
 
 /**
  * Two properties of the transfer path that only show up under failure or load:
@@ -510,6 +511,6 @@ describe("downloadFile writes the decrypted file as 0600", () => {
     // be Seal-encrypted at rest; it must not land world-readable on a shared
     // machine.
     const mode = (await fs.stat(dest)).mode & 0o777;
-    expect(mode).toBe(0o600);
+    expectPosixMode(mode, 0o600);
   });
 });
