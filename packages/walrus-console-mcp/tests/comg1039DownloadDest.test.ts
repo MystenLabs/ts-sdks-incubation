@@ -14,6 +14,7 @@ import { BucketId, FileId } from "../src/console/types";
 import { boundFile, verifiedBucket } from "./verifiedBucket";
 import { type RootsCapableServer, resolveDownloadDestWithinRoots } from "../src/pathSandbox";
 import { toolRegistrationBlock } from "./toolSource";
+import { expectPosixMode } from "./helpers/posixMode";
 
 /**
  * COMG-1039: `download_file` must refuse a dest whose final component is a
@@ -112,7 +113,7 @@ describe("COMG-1039 download dest symlink", () => {
     ).rejects.toThrow(/outside the/);
 
     expect(fs.readFileSync(secret)).toEqual(ORIGINAL);
-    expect(fs.statSync(secret).mode & 0o777).toBe(0o644);
+    expectPosixMode(fs.statSync(secret).mode & 0o777, 0o644);
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
   });
 
@@ -129,7 +130,7 @@ describe("COMG-1039 download dest symlink", () => {
 
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(target)).toEqual(ORIGINAL);
-    expect(fs.statSync(target).mode & 0o777).toBe(0o644);
+    expectPosixMode(fs.statSync(target).mode & 0o777, 0o644);
   });
 
   it("refuses a relative dest symlink under the first root", async () => {
@@ -144,7 +145,7 @@ describe("COMG-1039 download dest symlink", () => {
     ).rejects.toThrow(/Refusing to write through a symlink/);
 
     expect(fs.readFileSync(target)).toEqual(ORIGINAL);
-    expect(fs.statSync(target).mode & 0o777).toBe(0o644);
+    expectPosixMode(fs.statSync(target).mode & 0o777, 0o644);
   });
 
   it("refuses a directory dest including the allowed root itself", async () => {
@@ -166,16 +167,20 @@ describe("COMG-1039 download dest symlink", () => {
   // user made with a regular one (measured: ~7ms, no error). Without the flag
   // PR #67's exclusive-create already refuses it, but with the misleading
   // "already exists" message.
-  it("refuses a dest that exists but is not a regular file", async () => {
-    const fifo = path.join(allowed, "pipe.fifo");
-    execFileSync("mkfifo", [fifo]);
+  // POSIX-only: it makes the non-regular file with mkfifo, which Windows lacks.
+  it.skipIf(process.platform === "win32")(
+    "refuses a dest that exists but is not a regular file",
+    async () => {
+      const fifo = path.join(allowed, "pipe.fifo");
+      execFileSync("mkfifo", [fifo]);
 
-    await expect(
-      resolveDownloadDestWithinRoots(fakeServer(allowed), fifo, "Destination", {}, []),
-    ).rejects.toThrow(/is not a regular file/);
+      await expect(
+        resolveDownloadDestWithinRoots(fakeServer(allowed), fifo, "Destination", {}, []),
+      ).rejects.toThrow(/is not a regular file/);
 
-    expect(fs.lstatSync(fifo).isFIFO()).toBe(true);
-  });
+      expect(fs.lstatSync(fifo).isFIFO()).toBe(true);
+    },
+  );
 
   it("allows a missing dest under an in-root directory symlink at the real path", async () => {
     const real = path.join(allowed, "real");
@@ -245,7 +250,7 @@ describe("COMG-1039 download dest symlink", () => {
     expect(out).toBe(fs.realpathSync(dest));
     expect(fs.lstatSync(dest).isSymbolicLink()).toBe(false);
     expect(fs.readFileSync(dest)).toEqual(ORIGINAL);
-    expect(fs.statSync(dest).mode & 0o777).toBe(0o644);
+    expectPosixMode(fs.statSync(dest).mode & 0o777, 0o644);
   });
 });
 

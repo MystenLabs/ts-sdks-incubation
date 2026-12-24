@@ -1265,7 +1265,7 @@ describe("validateSilent", () => {
   it("a new --admin-signer overwrites a saved stale Key-Admin pin in the config file", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-admin-rotate-"));
     const originalEnv = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     try {
       // The host as the OLD management key left it.
       saveConfigFile({
@@ -2684,7 +2684,7 @@ describe("parseCredentialBundle", () => {
   it("round-trips saveConfigFile output through parseCredentialBundle", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-bundle-roundtrip-"));
     const originalEnv = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     try {
       saveConfigFile({
         apiKey: API_KEY,

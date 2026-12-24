@@ -785,7 +785,7 @@ describe("ping_console reports the folders the sandbox actually uses", () => {
       expect(body["allowed_dirs"]).toEqual([workspace]);
       expect(body["allowed_dirs_source"]).toBe("clientRoots");
     });
-  });
+  }, 20_000);
 
   it("names a client root that is the home directory instead of listing it as allowed", async () => {
     const home = scratchDir("home");

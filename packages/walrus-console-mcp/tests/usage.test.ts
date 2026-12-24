@@ -138,7 +138,7 @@ describe("--help on the commands themselves", () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-usage-test-"));
     envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     for (const key of Object.keys(process.env)) {
       if (key.startsWith("CONSOLE_")) delete process.env[key];
     }

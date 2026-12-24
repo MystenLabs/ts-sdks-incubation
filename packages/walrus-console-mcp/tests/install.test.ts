@@ -41,6 +41,7 @@ import {
 import type { PinSeeds } from "../src/credentials.js";
 import { toRealPath } from "../src/pathSandbox.js";
 import { panelWidth, stripAnsi, wrapVisible } from "../src/tui.js";
+import { quoteForDisplay } from "../src/redaction.js";
 
 /** A real, decodable signer — `isValidServiceKeyFormat` now actually decodes the value. */
 const VALID_SIGNER = Ed25519Keypair.generate().getSecretKey();
@@ -726,7 +727,7 @@ describe("stepAllowedDirs", () => {
   // `mergeConfigFile` (no `merge` override) so the migration actually runs.
   it("names admin.json in the saved line when this write migrates a legacy inline pair (interactive picker)", async () => {
     const envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     try {
       const dir = getConfigDir();
       fs.mkdirSync(dir, { recursive: true });
@@ -1220,7 +1221,7 @@ describe("resolveInstallBaseUrl", () => {
 
   beforeEach(() => {
     envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     delete process.env["CONSOLE_API_BASE_URL"];
   });
 
@@ -1328,7 +1329,7 @@ describe("stepAllowedDirs — --allowed-dirs seed", () => {
       // why the picker never appeared.
       const out = capture.text();
       expect(out).toContain("Saved ancestors apply only when no workspace");
-      expect(out).toContain(toRealPath(extra));
+      expect(out).toContain(quoteForDisplay(toRealPath(extra)));
       expect(out).toContain("--allowed-dirs");
     } finally {
       capture.restore();
@@ -1379,7 +1380,7 @@ describe("stepAllowedDirs — --allowed-dirs seed", () => {
       expect(write.updates).toEqual({});
       expect(write.seedRejected).toBe(true);
       expect(selectCalls).toBe(0);
-      expect(capture.text()).toContain(missing);
+      expect(capture.text()).toContain(quoteForDisplay(missing));
     } finally {
       capture.restore();
     }
@@ -1404,8 +1405,8 @@ describe("stepAllowedDirs — --allowed-dirs seed", () => {
       });
       expect(write.seedRejected).toBe(true);
       const out = capture.text();
-      expect(out).toContain(missingA);
-      expect(out).toContain(missingB);
+      expect(out).toContain(quoteForDisplay(missingA));
+      expect(out).toContain(quoteForDisplay(missingB));
     } finally {
       capture.restore();
     }
@@ -1439,7 +1440,7 @@ describe("stepAllowedDirs — --allowed-dirs seed", () => {
   // regression check. Uses the REAL mergeConfigFile (no `merge` override).
   it("names admin.json in the saved line when this write migrates a legacy inline pair (seeded)", async () => {
     const envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     try {
       const dir = getConfigDir();
       fs.mkdirSync(dir, { recursive: true });
@@ -1481,7 +1482,7 @@ describe("stepAuth", () => {
 
   beforeEach(() => {
     envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     delete process.env["CONSOLE_API_BASE_URL"];
   });
 
@@ -1625,7 +1626,7 @@ describe("runInstall", () => {
 
   beforeEach(() => {
     envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     for (const key of Object.keys(process.env)) {
       if (key.startsWith("CONSOLE_")) delete process.env[key];
     }
@@ -1956,8 +1957,8 @@ describe("runInstall", () => {
       expect(loadConfigFile()).toEqual({});
       // The whole path, not a clamped prefix, and only once.
       const out = capture.text();
-      expect(out).toContain(missing);
-      expect(out.split(missing).length - 1).toBe(1);
+      expect(out).toContain(quoteForDisplay(missing));
+      expect(out.split(quoteForDisplay(missing)).length - 1).toBe(1);
     });
 
     // An address seed is what keeps a --allowed-dirs argv interactive; without
@@ -1993,8 +1994,8 @@ describe("runInstall", () => {
         process.exitCode = exitCodeBackup;
       }
       const out = capture.text();
-      expect(out).toContain(missingA);
-      expect(out).toContain(missingB);
+      expect(out).toContain(quoteForDisplay(missingA));
+      expect(out).toContain(quoteForDisplay(missingB));
       // The refusal is the point, not just the text of it.
       expect(seenExitCode).toBe(1);
       expect(chooseCalls).toBe(0);
@@ -2391,7 +2392,7 @@ describe("runInstall — the last thing it says (COMG-1036)", () => {
   const runToSummary = async (columns?: number): Promise<string> => {
     const envBackup = { ...process.env };
     const colsDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "columns");
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     if (columns !== undefined) {
       Object.defineProperty(process.stdout, "columns", { value: columns, configurable: true });
     }
@@ -2436,7 +2437,7 @@ describe("runInstall — the last thing it says (COMG-1036)", () => {
 
   it("ends by telling the user to restart the agent, and names the check", async () => {
     const envBackup = { ...process.env };
-    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+    process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
     const capture = captureStdout();
     try {
       await runInstall([], {

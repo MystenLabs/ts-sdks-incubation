@@ -10,6 +10,7 @@ import type { RosterChainDeps } from "../src/console/rosterVerification";
 import { SealCryptoService } from "../src/console/SealCryptoService";
 import { BucketId, FileId } from "../src/console/types";
 import { boundFile, FIXTURE_OWNER, verifiedBucket } from "./verifiedBucket";
+import { expectPosixMode } from "./helpers/posixMode";
 
 /**
  * COMG-790. `destPath` is chosen by the agent, so a download that
@@ -95,7 +96,7 @@ describe("download_file overwrite policy", () => {
     }
     // The point of the ticket: the bytes and the mode of the user's file survive.
     expect(await fs.readFile(dest, "utf-8")).toBe("user data");
-    expect(await modeOf(dest)).toBe(0o644);
+    expectPosixMode(await modeOf(dest), 0o644);
     expect(await fs.readdir(tmpDir)).toEqual(["notes.txt"]);
   });
 
@@ -130,7 +131,7 @@ describe("download_file overwrite policy", () => {
     expect(new Uint8Array(await fs.readFile(dest))).toEqual(PAYLOAD);
     // Plaintext that was worth Seal-encrypting at rest must not land readable
     // by everyone under a loose umask.
-    expect(await modeOf(dest)).toBe(0o600);
+    expectPosixMode(await modeOf(dest), 0o600);
     expect(await fs.readdir(tmpDir)).toEqual(["fresh.bin"]);
   });
 
@@ -152,7 +153,7 @@ describe("download_file overwrite policy", () => {
 
     expect(result._tag).toBe("Right");
     expect(new Uint8Array(await fs.readFile(dest))).toEqual(PAYLOAD);
-    expect(await modeOf(dest)).toBe(after);
+    expectPosixMode(await modeOf(dest), after);
     expect(await fs.readdir(tmpDir)).toEqual(["existing.bin"]);
   });
 
@@ -162,7 +163,7 @@ describe("download_file overwrite policy", () => {
     const result = await download(dest, true);
 
     expect(result._tag).toBe("Right");
-    expect(await modeOf(dest)).toBe(0o600);
+    expectPosixMode(await modeOf(dest), 0o600);
   });
 
   // A directory is refused whether or not the caller opted in, so the message

@@ -15,6 +15,7 @@ import {
   selectAllowedDirs,
   type RootsCapableServer,
 } from "../src/pathSandbox.js";
+import { quoteForDisplay } from "../src/redaction.js";
 
 let root: string;
 let saved: string;
@@ -160,7 +161,9 @@ describe("saved folder scopes", () => {
     await expect(
       resolveDownloadDestWithinRoots(noRoots, "new.txt", "Destination", {}),
     ).rejects.toThrow(/none of the configured folders are available/);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining(`"${saved}": expected a directory`));
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(`${quoteForDisplay(saved)}: expected a directory`),
+    );
   });
 
   it("suppresses fallback folders when an environment grant exists", async () => {
@@ -278,7 +281,7 @@ describe("scope configuration", () => {
     });
     expect(loadConfigFile()).toMatchObject({ allowedDirs: [saved], allowedDirsScope: "shared" });
     const printed = output.mock.calls.map(([chunk]) => String(chunk)).join("");
-    expect(printed).toContain(saved);
+    expect(printed).toContain(quoteForDisplay(saved));
     expect(printed).toContain("unrelated projects");
   });
 

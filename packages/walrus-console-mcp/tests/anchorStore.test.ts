@@ -9,6 +9,8 @@ import {
   readAnchors,
   recordAnchor,
 } from "../src/console/anchorStore.js";
+import { expectPosixMode } from "./helpers/posixMode";
+import { pathToFileURL } from "node:url";
 
 const CREATOR = `0x${"c".repeat(64)}`;
 const entry = (
@@ -28,7 +30,7 @@ let originalEnv: NodeJS.ProcessEnv;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "walrus-mcp-anchor-test-"));
   originalEnv = { ...process.env };
-  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir };
+  process.env = { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir };
 });
 
 afterEach(() => {
@@ -44,7 +46,8 @@ function writeRaw(data: unknown): void {
 }
 
 /** Absolute path to src/console/anchorStore.ts, so a child process can import it directly. */
-const MODULE = path.resolve(__dirname, "../src/console/anchorStore.ts");
+// A file URL, not a path: an ESM import of a Windows path (C:\...) is refused.
+const MODULE = pathToFileURL(path.resolve(__dirname, "../src/console/anchorStore.ts")).href;
 
 describe("readAnchors — missing file", () => {
   it("returns [] when anchors.json does not exist (ENOENT, silent)", () => {
@@ -63,7 +66,7 @@ describe("round-trip: recordAnchor then readAnchors", () => {
     expect(fs.existsSync(filePath)).toBe(true);
 
     const mode = fs.statSync(filePath).mode & 0o777;
-    expect(mode).toBe(0o600);
+    expectPosixMode(mode, 0o600);
 
     expect(readAnchors("space_1")).toEqual([entry()]);
   });
@@ -315,8 +318,8 @@ describe("recordAnchor — concurrent writers", () => {
           `while (Date.now() < ${startAt}) {}\n` +
           `recordAnchor("space_1", ${payload});\n`,
       );
-      return spawn("npx", ["tsx", file], {
-        env: { ...process.env, XDG_CONFIG_HOME: tmpDir },
+      return spawn(process.execPath, ["--import", "tsx", file], {
+        env: { ...process.env, XDG_CONFIG_HOME: tmpDir, APPDATA: tmpDir },
         stdio: "ignore",
       });
     });
